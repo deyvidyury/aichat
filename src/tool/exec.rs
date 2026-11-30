@@ -68,6 +68,91 @@ pub(crate) async fn run_child<T: AsRef<OsStr>>(
     Ok(child.wait().await?)
 }
 
+#[cfg(unix)]
+#[derive(Debug, PartialEq, Eq)]
+enum GroupState {
+    /// The pid no longer leads or belongs to a live group of ours.
+    Gone,
+    /// The pid still leads its own group, or the leader is gone but descendants remain.
+    Ours,
+    /// The pid exists but belongs to some other process group: a recycled pid.
+    Foreign,
+}
+
+/// Decides whether `pid` still names the group we spawned.
+///
+/// A pid can be recycled once our group leader exits, so a bare signal would
+/// risk hitting an unrelated process.
+#[cfg(unix)]
+fn group_state(pid: u32) -> GroupState {
+    let pid = pid as libc::pid_t;
+    // SAFETY: getpgid takes a pid and writes nothing; it only reports the group.
+    let pgid = unsafe { libc::getpgid(pid) };
+    if pgid == pid {
+        return GroupState::Ours;
+    }
+    let err = std::io::Error::last_os_error();
+    if pgid >= 0 {
+        return GroupState::Foreign;
+    }
+    match err.raw_os_error() {
+        // Leader exited; descendants keep the group alive, and it is still ours.
+        Some(libc::ESRCH) => {
+            // SAFETY: signal 0 performs the existence/permission check only.
+            if unsafe { libc::kill(-pid, 0) } == 0 {
+                GroupState::Ours
+            } else if std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                GroupState::Gone
+            } else {
+                GroupState::Foreign
+            }
+        }
+        _ => GroupState::Foreign,
+    }
+}
+
+#[cfg(unix)]
+fn signal_group(pid: u32, signal: i32) -> std::io::Result<()> {
+    // SAFETY: a negative pid makes kill target the process group led by `pid`,
+    // which run_child created for us. Disappearance is reported as ESRCH.
+    if unsafe { libc::kill(-(pid as libc::pid_t), signal) } == 0 {
+        return Ok(());
+    }
+    let err = std::io::Error::last_os_error();
+    match err.raw_os_error() {
+        Some(libc::ESRCH) => Ok(()),
+        _ => Err(err),
+    }
+}
+
+/// Terminates a task's whole process group: SIGTERM, a 2s grace period, then SIGKILL.
+///
+/// Only groups this process created are signalled; a recycled pid is refused.
+#[cfg(unix)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by kill_all once it lands (task 1.6)")
+)]
+pub(crate) async fn kill_tree(pid: u32) -> Result<()> {
+    match group_state(pid) {
+        GroupState::Gone => return Ok(()),
+        GroupState::Foreign => {
+            warn!("refusing to signal pid {pid}: it is no longer our process group");
+            return Ok(());
+        }
+        GroupState::Ours => {}
+    }
+    signal_group(pid, libc::SIGTERM)?;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    while tokio::time::Instant::now() < deadline {
+        if group_state(pid) != GroupState::Ours {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Ok(signal_group(pid, libc::SIGKILL)?)
+}
+
 #[cfg(test)]
 mod tests {
     use std::{future::Future, time::Duration};
@@ -168,5 +253,100 @@ mod tests {
             let cleaned = poll_until(Duration::from_secs(5), || live_children().is_empty()).await;
             assert!(cleaned, "child still registered: {:?}", live_children());
         });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kill_tree_terminates_child_and_grandchildren() {
+        let _serial = SPAWN_LOCK.lock();
+        block_on(async {
+            let running = tokio::spawn(async {
+                run_child("sh", &["-c", "sleep 30 & sleep 30 & wait"], None).await
+            });
+            let registered =
+                poll_until(Duration::from_secs(5), || live_children().len() == 1).await;
+            assert!(registered, "child never registered");
+            let pid = live_children()[0];
+
+            let started = std::time::Instant::now();
+            kill_tree(pid).await.unwrap();
+            running.await.unwrap().unwrap();
+
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed < Duration::from_secs(4),
+                "kill_tree took {elapsed:?}, expected well under the 2s grace"
+            );
+            // The grandchildren are reaped by init asynchronously, so poll
+            // rather than asserting an exact instant.
+            let gone = poll_until(Duration::from_secs(5), || {
+                group_state(pid) == GroupState::Gone
+            })
+            .await;
+            assert!(gone, "group survived: {:?}", group_state(pid));
+            let cleaned = poll_until(Duration::from_secs(5), || live_children().is_empty()).await;
+            assert!(cleaned, "child still registered: {:?}", live_children());
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kill_tree_escalates_to_sigkill() {
+        let _serial = SPAWN_LOCK.lock();
+        block_on(async {
+            // The shell ignores TERM, so the group outlives the grace period.
+            let running = tokio::spawn(async {
+                run_child(
+                    "sh",
+                    &["-c", r#"trap "" TERM; while :; do sleep 1; done"#],
+                    None,
+                )
+                .await
+            });
+            let registered =
+                poll_until(Duration::from_secs(5), || live_children().len() == 1).await;
+            assert!(registered, "child never registered");
+            let pid = live_children()[0];
+
+            let started = std::time::Instant::now();
+            kill_tree(pid).await.unwrap();
+            running.await.unwrap().unwrap();
+
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed >= Duration::from_secs(2),
+                "escalated before the grace period: {elapsed:?}"
+            );
+            assert!(
+                elapsed < Duration::from_secs(5),
+                "escalation stuck: {elapsed:?}"
+            );
+            let gone = poll_until(Duration::from_secs(5), || {
+                group_state(pid) == GroupState::Gone
+            })
+            .await;
+            assert!(gone, "group survived SIGKILL: {:?}", group_state(pid));
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn kill_tree_refuses_pid_outside_our_group() {
+        let _serial = SPAWN_LOCK.lock();
+        // A plain std child stays in the parent's group, so its pid does not
+        // lead a group of ours: the shape of a recycled pid.
+        let mut outsider = std::process::Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .unwrap();
+        let pid = outsider.id();
+        assert_eq!(group_state(pid), GroupState::Foreign);
+
+        block_on(async { kill_tree(pid).await.unwrap() });
+
+        let survived = outsider.try_wait().unwrap().is_none();
+        let _ = outsider.kill();
+        let _ = outsider.wait();
+        assert!(survived, "kill_tree signalled a process it did not own");
     }
 }

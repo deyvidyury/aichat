@@ -51,7 +51,7 @@
 | 1.1  | `Cargo.toml`: feature `process` no tokio; `libc` em `cfg(unix)`         | A      | ✅     |
 | 1.2  | `tool/exec.rs`: spawn com `kill_on_drop` e `wait()` (sem kill ainda)    | B      | ✅     |
 | 1.3  | Unix: `process_group(0)` + registro de filhos vivos                     | C      | ✅     |
-| 1.4  | `kill_tree` Unix: `killpg` TERM → 2s → KILL                             | C      | ⬜     |
+| 1.4  | `kill_tree` Unix: `killpg` TERM → 2s → KILL                             | C      | ✅     |
 | 1.5  | `kill_tree` Windows: `taskkill /PID /T /F`                              | C      | ⬜     |
 | 1.6  | Guard: `Drop` remove do registro; `kill_all()`                          | C      | ⬜     |
 | 1.7  | `install_sigint_handler` no `main`                                      | C      | ⬜     |
