@@ -63,6 +63,7 @@ async fn main() -> Result<()> {
 
 async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()> {
     let abort_signal = create_abort_signal();
+    tool::exec::install_sigint_handler(abort_signal.clone());
 
     if cli.sync_models {
         let url = config.read().sync_models_url();

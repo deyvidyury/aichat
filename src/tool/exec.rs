@@ -5,9 +5,13 @@ use std::{
     sync::LazyLock,
 };
 
-use anyhow::{bail, Result};
+#[cfg(windows)]
+use anyhow::bail;
+use anyhow::Result;
 use parking_lot::Mutex;
 use tokio::process::Command;
+
+use crate::utils::AbortSignal;
 
 static LIVE_CHILDREN: LazyLock<Mutex<HashSet<u32>>> = LazyLock::new(Default::default);
 
@@ -178,16 +182,27 @@ pub(crate) async fn kill_tree(pid: u32) -> Result<()> {
 /// Best-effort: a single failure is logged and does not stop the remaining
 /// children from being killed. The registry empties as each guard drops on
 /// its child's exit.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wired into the SIGINT handler in task 1.7")
-)]
 pub(crate) async fn kill_all() {
     for pid in live_children() {
         if let Err(err) = kill_tree(pid).await {
             warn!("failed to kill child {pid}: {err:#}");
         }
     }
+}
+
+/// Installs the SIGINT handler: Ctrl+C aborts in-flight work and kills every
+/// running tool child. `tokio::signal::ctrl_c()` fires even while the main
+/// task is awaiting a child, when crossterm is not polling for keys.
+pub(crate) fn install_sigint_handler(abort_signal: AbortSignal) {
+    tokio::spawn(async move {
+        loop {
+            if tokio::signal::ctrl_c().await.is_err() {
+                break;
+            }
+            abort_signal.set_ctrlc();
+            kill_all().await;
+        }
+    });
 }
 
 #[cfg(test)]
@@ -452,6 +467,40 @@ mod tests {
             b.await.unwrap().unwrap();
             let cleaned = poll_until(Duration::from_secs(5), || live_children().is_empty()).await;
             assert!(cleaned, "children still registered: {:?}", live_children());
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sigint_handler_sets_abort_and_kills_children() {
+        let _serial = SPAWN_LOCK.lock();
+        block_on(async {
+            let abort = crate::utils::create_abort_signal();
+            // Constructing ctrl_c() installs tokio's OS signal handler, so the
+            // raise below cannot fall through to the default action and kill
+            // this test process. The future is dropped; the handler stays.
+            let _prewarm = tokio::signal::ctrl_c();
+            install_sigint_handler(abort.clone());
+
+            let (cmd, args) = run_script("sleep 30");
+            let child = tokio::spawn(async move { run_child(cmd, &args, None).await });
+            let registered =
+                poll_until(Duration::from_secs(5), || live_children().len() == 1).await;
+            assert!(registered, "child never registered: {:?}", live_children());
+
+            // SAFETY: SIGINT is a valid signal; it triggers the tokio handler.
+            unsafe { libc::raise(libc::SIGINT) };
+
+            let aborted = poll_until(Duration::from_secs(5), || abort.aborted_ctrlc()).await;
+            assert!(aborted, "abort flag never set after SIGINT");
+
+            child.await.unwrap().unwrap();
+            let cleaned = poll_until(Duration::from_secs(5), || live_children().is_empty()).await;
+            assert!(
+                cleaned,
+                "child still registered after SIGINT: {:?}",
+                live_children()
+            );
         });
     }
 }

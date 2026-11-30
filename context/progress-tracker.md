@@ -54,7 +54,7 @@
 | 1.4  | `kill_tree` Unix: `killpg` TERM → 2s → KILL                             | C      | ✅     |
 | 1.5  | `kill_tree` Windows: `taskkill /PID /T /F`                              | C      | ✅     |
 | 1.6  | Guard: `Drop` remove do registro; `kill_all()`                          | C      | ✅     |
-| 1.7  | `install_sigint_handler` no `main`                                      | C      | ⬜     |
+| 1.7  | `install_sigint_handler` no `main`                                      | C      | 🔄     |
 | 1.8  | Teste: filho longo morre em < ~4s (Linux, macOS, Windows)               | B      | ⬜     |
 | 1.9  | Teste: neto (`sh -c 'sleep 30 & wait'`) morre junto                     | B      | ⬜     |
 | 1.10 | `eval_tool_calls` async + `&AbortSignal`; call sites compilam           | B      | ⬜     |
