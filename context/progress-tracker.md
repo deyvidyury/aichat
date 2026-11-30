@@ -42,6 +42,7 @@
 | --- | ----------------------------------------------------------------- | ------ | ------ |
 | 0.1 | `memory.md` no `.git/info/exclude` (estado de sessão, não commit)  | A      | ✅     |
 | 0.2 | `context/workflow.md` registrado em `AGENTS.md` § Fluxo            | A      | ✅     |
+| 0.3 | Baseline clippy 1.100 limpa (`-D warnings` verde)                  | A      | ✅     |
 
 ## M1 — Interrupt/kill ⬜
 
@@ -167,3 +168,4 @@ Sessão = 3–5 tarefas. A fila é declarada e aprovada na abertura (Fluxo A), n
 | 2026-11-30 | Unidades separadas: tarefa = commit, sessão = 3–5 tarefas, marco = gate completo |
 | 2026-11-30 | Gate proporcional por classe (A–E); `review` e `security-review full` só no fechamento |
 | 2026-11-30 | Tarefas regranuladas para 55 (M0–M4), cada uma com `cargo test` verde ao terminar |
+| 2026-11-30 | Toolchain stable 1.100, sem `rust-toolchain.toml`; baseline clippy silenciada em código (0.3) |
