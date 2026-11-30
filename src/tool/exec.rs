@@ -5,7 +5,7 @@ use std::{
     sync::LazyLock,
 };
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use parking_lot::Mutex;
 use tokio::process::Command;
 
@@ -151,6 +151,38 @@ pub(crate) async fn kill_tree(pid: u32) -> Result<()> {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     Ok(signal_group(pid, libc::SIGKILL)?)
+}
+
+/// Terminates a task's process tree on Windows via `taskkill /T /F`.
+///
+/// There is no SIGTERM equivalent here, so this is a forced kill. A target
+/// that is already gone is not an error: `taskkill` reports it as exit 128.
+#[cfg(windows)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by kill_all once it lands (task 1.6)")
+)]
+pub(crate) async fn kill_tree(pid: u32) -> Result<()> {
+    let output = Command::new("taskkill")
+        .arg("/PID")
+        .arg(pid.to_string())
+        .arg("/T")
+        .arg("/F")
+        .output()
+        .await?;
+    if output.status.success() {
+        return Ok(());
+    }
+    // 128 is taskkill's "process not found" exit code, independent of locale.
+    if output.status.code() == Some(128) {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    bail!(
+        "taskkill /PID {pid} /T /F failed ({}): {}",
+        output.status,
+        stderr.trim()
+    )
 }
 
 #[cfg(test)]
@@ -348,5 +380,42 @@ mod tests {
         let _ = outsider.kill();
         let _ = outsider.wait();
         assert!(survived, "kill_tree signalled a process it did not own");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn kill_tree_terminates_child() {
+        let _serial = SPAWN_LOCK.lock();
+        block_on(async {
+            let (cmd, args) = run_script("ping -n 30 127.0.0.1 > nul");
+            let running = tokio::spawn(async move { run_child(cmd, &args, None).await });
+            let registered =
+                poll_until(Duration::from_secs(5), || live_children().len() == 1).await;
+            assert!(registered, "child never registered: {:?}", live_children());
+            let pid = live_children()[0];
+
+            let started = std::time::Instant::now();
+            kill_tree(pid).await.unwrap();
+            running.await.unwrap().unwrap();
+
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "kill_tree took {:?}",
+                started.elapsed()
+            );
+            let cleaned = poll_until(Duration::from_secs(5), || live_children().is_empty()).await;
+            assert!(cleaned, "child still registered: {:?}", live_children());
+        });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn kill_tree_ignores_missing_pid() {
+        let _serial = SPAWN_LOCK.lock();
+        block_on(async {
+            // 0xFFFFFFFF is not a valid Windows pid; taskkill reports it as
+            // "not found" (exit 128), which kill_tree must treat as success.
+            kill_tree(u32::MAX).await.unwrap();
+        });
     }
 }
