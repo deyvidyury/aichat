@@ -49,7 +49,7 @@
 | #    | Tarefa                                                                  | Classe | Status |
 | ---- | ----------------------------------------------------------------------- | ------ | ------ |
 | 1.1  | `Cargo.toml`: feature `process` no tokio; `libc` em `cfg(unix)`         | A      | ✅     |
-| 1.2  | `tool/exec.rs`: spawn com `kill_on_drop` e `wait()` (sem kill ainda)    | B      | ⬜     |
+| 1.2  | `tool/exec.rs`: spawn com `kill_on_drop` e `wait()` (sem kill ainda)    | B      | ✅     |
 | 1.3  | Unix: `process_group(0)` + registro de filhos vivos                     | C      | ⬜     |
 | 1.4  | `kill_tree` Unix: `killpg` TERM → 2s → KILL                             | C      | ⬜     |
 | 1.5  | `kill_tree` Windows: `taskkill /PID /T /F`                              | C      | ⬜     |
@@ -169,3 +169,4 @@ Sessão = 3–5 tarefas. A fila é declarada e aprovada na abertura (Fluxo A), n
 | 2026-11-30 | Gate proporcional por classe (A–E); `review` e `security-review full` só no fechamento |
 | 2026-11-30 | Tarefas regranuladas para 55 (M0–M4), cada uma com `cargo test` verde ao terminar |
 | 2026-11-30 | Toolchain stable 1.100, sem `rust-toolchain.toml`; baseline clippy silenciada em código (0.3) |
+| 2026-11-30 | `tool/` sem chamador até 1.10: `cfg_attr(not(test), expect(dead_code))`, que o gate obriga a remover ao ligar |
