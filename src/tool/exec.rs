@@ -27,10 +27,6 @@ impl Drop for ChildGuard {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by kill_all once it lands (task 1.6)")
-)]
 pub(crate) fn live_children() -> Vec<u32> {
     let mut pids: Vec<u32> = LIVE_CHILDREN.lock().iter().copied().collect();
     pids.sort_unstable();
@@ -129,10 +125,6 @@ fn signal_group(pid: u32, signal: i32) -> std::io::Result<()> {
 ///
 /// Only groups this process created are signalled; a recycled pid is refused.
 #[cfg(unix)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by kill_all once it lands (task 1.6)")
-)]
 pub(crate) async fn kill_tree(pid: u32) -> Result<()> {
     match group_state(pid) {
         GroupState::Gone => return Ok(()),
@@ -158,10 +150,6 @@ pub(crate) async fn kill_tree(pid: u32) -> Result<()> {
 /// There is no SIGTERM equivalent here, so this is a forced kill. A target
 /// that is already gone is not an error: `taskkill` reports it as exit 128.
 #[cfg(windows)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by kill_all once it lands (task 1.6)")
-)]
 pub(crate) async fn kill_tree(pid: u32) -> Result<()> {
     let output = Command::new("taskkill")
         .arg("/PID")
@@ -183,6 +171,23 @@ pub(crate) async fn kill_tree(pid: u32) -> Result<()> {
         output.status,
         stderr.trim()
     )
+}
+
+/// Terminates every live child process tree tracked by `run_child`.
+///
+/// Best-effort: a single failure is logged and does not stop the remaining
+/// children from being killed. The registry empties as each guard drops on
+/// its child's exit.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "wired into the SIGINT handler in task 1.7")
+)]
+pub(crate) async fn kill_all() {
+    for pid in live_children() {
+        if let Err(err) = kill_tree(pid).await {
+            warn!("failed to kill child {pid}: {err:#}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -416,6 +421,37 @@ mod tests {
             // 0xFFFFFFFF is not a valid Windows pid; taskkill reports it as
             // "not found" (exit 128), which kill_tree must treat as success.
             kill_tree(u32::MAX).await.unwrap();
+        });
+    }
+
+    #[test]
+    fn kill_all_terminates_every_child() {
+        let _serial = SPAWN_LOCK.lock();
+        block_on(async {
+            let long_script = if cfg!(windows) {
+                "ping -n 30 127.0.0.1 > nul"
+            } else {
+                "sleep 30"
+            };
+            let (cmd, args) = run_script(long_script);
+            let a = tokio::spawn(async move { run_child(cmd, &args, None).await });
+            let (cmd, args) = run_script(long_script);
+            let b = tokio::spawn(async move { run_child(cmd, &args, None).await });
+
+            let registered =
+                poll_until(Duration::from_secs(5), || live_children().len() == 2).await;
+            assert!(
+                registered,
+                "children never registered: {:?}",
+                live_children()
+            );
+
+            kill_all().await;
+
+            a.await.unwrap().unwrap();
+            b.await.unwrap().unwrap();
+            let cleaned = poll_until(Duration::from_secs(5), || live_children().is_empty()).await;
+            assert!(cleaned, "children still registered: {:?}", live_children());
         });
     }
 }
