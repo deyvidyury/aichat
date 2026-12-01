@@ -285,6 +285,13 @@ impl ToolCall {
     }
 }
 
+fn non_tty_deny_message(name: &str) -> String {
+    format!(
+        "Tool '{name}' requires approval, but there is no interactive terminal; \
+         call denied. Re-run with --approval-mode yolo to allow it."
+    )
+}
+
 fn resolve_permission(
     config: &GlobalConfig,
     name: &str,
@@ -303,7 +310,10 @@ fn resolve_permission(
             let mut config = config.write();
             prompt_approval(name, args, class, &mut config.approval_allowlist)
         }
-        Decision::Ask => Ok(Decision::Deny),
+        Decision::Ask => {
+            eprintln!("{}", non_tty_deny_message(name));
+            Ok(Decision::Deny)
+        }
         decision => Ok(decision),
     }
 }
@@ -479,6 +489,13 @@ mod tests {
         let call = ToolCall::new("shell".to_string(), json!({"command": "echo hi"}), None);
         let result = call.eval(&config, &abort).await.unwrap();
         assert_eq!(result, json!({"error": "denied by user"}));
+    }
+
+    #[test]
+    fn non_tty_deny_message_names_tool_and_hints_yolo() {
+        let message = non_tty_deny_message("shell");
+        assert!(message.contains("shell"), "got: {message}");
+        assert!(message.contains("--approval-mode yolo"), "got: {message}");
     }
 
     #[test]
