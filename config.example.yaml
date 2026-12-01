@@ -18,6 +18,11 @@ mapping_tools:                   # Alias for a tool or toolset
   fs: 'fs_cat,fs_ls,fs_mkdir,fs_rm,fs_write'
 use_tools: null                  # Which tools to use by default. (e.g. 'fs,web_search')
 
+# ---- tool permission ---- (agent mode only)
+approval_mode: auto              # Tool approval: ask (prompt every call), auto (prompt on risky), yolo (never prompt)
+max_tool_steps: 16               # Max tool-call rounds per agent turn
+max_tool_output: 16000           # Max chars of tool output fed back to the model (full output goes to a temp file)
+
 # ---- prelude ----
 repl_prelude: null               # Set a default role or session for REPL mode (e.g. role:<name>, session:<name>, <session>:<role>)
 cmd_prelude: null                # Set a default role or session for CMD mode (e.g. role:<name>, session:<name>, <session>:<role>)

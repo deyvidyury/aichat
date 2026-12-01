@@ -57,6 +57,9 @@ pub struct Cli {
     /// Display the message without sending it
     #[clap(long)]
     pub dry_run: bool,
+    /// Override the tool approval mode (ask, auto, yolo)
+    #[clap(long)]
+    pub approval_mode: Option<String>,
     /// Display information
     #[clap(long)]
     pub info: bool,

@@ -148,6 +148,9 @@ async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()>
     if cli.no_stream {
         config.write().stream = false;
     }
+    if let Some(mode) = &cli.approval_mode {
+        config.write().approval_mode = mode.parse()?;
+    }
     if cli.empty_session {
         config.write().empty_session()?;
     }
