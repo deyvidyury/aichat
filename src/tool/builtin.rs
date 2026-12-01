@@ -120,6 +120,7 @@ pub(crate) fn declarations() -> &'static [FunctionDeclaration] {
 pub(crate) async fn dispatch(name: &str, args: &Value) -> Option<Result<Value>> {
     match name {
         "fs_read" => Some(fs_read(args).await),
+        "fs_list" => Some(fs_list(args).await),
         _ => None,
     }
 }
@@ -135,6 +136,45 @@ async fn fs_read(args: &Value) -> Result<Value> {
         .await
         .with_context(|| format!("Failed to read '{}'", path.display()))?;
     Ok(json!(content))
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+async fn fs_list(args: &Value) -> Result<Value> {
+    let path = args
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("fs_list requires a string 'path' argument"))?;
+    let path = resolve_tool_path(path)?;
+    let mut read_dir = tokio::fs::read_dir(&path)
+        .await
+        .with_context(|| format!("Failed to list '{}'", path.display()))?;
+    let mut entries = Vec::new();
+    while let Some(entry) = read_dir
+        .next_entry()
+        .await
+        .with_context(|| format!("Failed to read an entry of '{}'", path.display()))?
+    {
+        let file_type = entry
+            .file_type()
+            .await
+            .with_context(|| format!("Failed to inspect an entry of '{}'", path.display()))?;
+        let kind = if file_type.is_symlink() {
+            "symlink"
+        } else if file_type.is_dir() {
+            "dir"
+        } else if file_type.is_file() {
+            "file"
+        } else {
+            "other"
+        };
+        entries.push((entry.file_name().to_string_lossy().into_owned(), kind));
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    let value = entries
+        .into_iter()
+        .map(|(name, kind)| json!({ "name": name, "type": kind }))
+        .collect();
+    Ok(Value::Array(value))
 }
 
 /// Resolves a tool path to a canonical location within the working directory or
@@ -343,6 +383,52 @@ mod tests {
     async fn fs_read_requires_path() {
         let err = fs_read(&json!({})).await.unwrap_err();
         assert!(err.to_string().contains("path"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn dispatch_routes_fs_list_and_sorts_entries() {
+        let dir = TestDir::new();
+        dir.write("b.txt", "b");
+        dir.write("a.txt", "a");
+        fs::create_dir(dir.0.join("sub")).unwrap();
+
+        let result = dispatch("fs_list", &json!({ "path": dir.0.to_string_lossy() }))
+            .await
+            .unwrap()
+            .unwrap();
+        let entries = result.as_array().unwrap();
+        let names: Vec<&str> = entries
+            .iter()
+            .map(|e| e["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["a.txt", "b.txt", "sub"]);
+        let types: Vec<&str> = entries
+            .iter()
+            .map(|e| e["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(types, vec!["file", "file", "dir"]);
+    }
+
+    #[tokio::test]
+    async fn fs_list_requires_path() {
+        let err = fs_list(&json!({})).await.unwrap_err();
+        assert!(err.to_string().contains("path"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn fs_list_rejects_parent_traversal() {
+        let err = fs_list(&json!({ "path": ".." })).await.unwrap_err();
+        assert!(err.to_string().contains("escapes"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn fs_list_rejects_file() {
+        let dir = TestDir::new();
+        let file = dir.write("plain.txt", "x");
+        let err = fs_list(&json!({ "path": file.to_string_lossy() }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("list"), "got: {err}");
     }
 
     #[tokio::test]
