@@ -61,21 +61,33 @@ pub fn detect_shell() -> Shell {
             }
         });
     let (cmd, name) = match (cmd.as_deref(), name.as_deref()) {
-        (Some(cmd), Some(name)) => (cmd, name),
-        _ => {
-            if cfg!(windows) {
-                ("cmd.exe", "cmd")
-            } else {
-                ("/bin/sh", "sh")
-            }
-        }
+        (Some(cmd), Some(name)) => (cmd.to_string(), name.to_string()),
+        _ => fallback_shell(
+            cfg!(windows),
+            cfg!(target_os = "android"),
+            env::var("PREFIX").ok().as_deref(),
+        ),
     };
-    let shell_arg = match name {
+    let shell_arg = match name.as_str() {
         "powershel" => "-Command",
         "cmd" => "/C",
         _ => "-c",
     };
-    Shell::new(name, cmd, shell_arg)
+    Shell::new(&name, &cmd, shell_arg)
+}
+
+/// Resolves the fallback shell when no explicit shell is configured.
+/// On Android, Termux has no `/bin/sh`, so prefer `$PREFIX/bin/sh`.
+fn fallback_shell(is_windows: bool, is_android: bool, prefix: Option<&str>) -> (String, String) {
+    if is_windows {
+        return ("cmd.exe".to_string(), "cmd".to_string());
+    }
+    if is_android {
+        if let Some(prefix) = prefix.filter(|v| !v.is_empty()) {
+            return (format!("{prefix}/bin/sh"), "sh".to_string());
+        }
+    }
+    ("/bin/sh".to_string(), "sh".to_string())
 }
 
 pub fn run_command<T: AsRef<OsStr>>(
@@ -225,5 +237,49 @@ fn get_history_file(shell: &str) -> Option<PathBuf> {
         "ksh" => Some(home_dir()?.join(".ksh_history")),
         "tcsh" => Some(home_dir()?.join(".history")),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_shell_windows_is_cmd() {
+        assert_eq!(
+            fallback_shell(true, false, None),
+            ("cmd.exe".to_string(), "cmd".to_string())
+        );
+    }
+
+    #[test]
+    fn fallback_shell_unix_is_sh() {
+        assert_eq!(
+            fallback_shell(false, false, None),
+            ("/bin/sh".to_string(), "sh".to_string())
+        );
+    }
+
+    #[test]
+    fn fallback_shell_android_uses_prefix_bin_sh() {
+        assert_eq!(
+            fallback_shell(false, true, Some("/data/data/com.termux/files/usr")),
+            (
+                "/data/data/com.termux/files/usr/bin/sh".to_string(),
+                "sh".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn fallback_shell_android_missing_prefix_falls_back() {
+        assert_eq!(
+            fallback_shell(false, true, Some("")),
+            ("/bin/sh".to_string(), "sh".to_string())
+        );
+        assert_eq!(
+            fallback_shell(false, true, None),
+            ("/bin/sh".to_string(), "sh".to_string())
+        );
     }
 }
