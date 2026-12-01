@@ -28,18 +28,21 @@ execução confiável e modos de permissão/aprovação. Alvo: Termux no tablet 
 
 ## Prioridades (ordem)
 
-1. **Interrupt/kill.** Hoje Ctrl+C cancela o stream, mas não mata de forma confiável o
+> **Estado:** M1–M3 fechados. M4 em andamento (DeepSeek first-class + docs + roteiro Termux).
+> Acompanhe em `context/progress-tracker.md`.
+
+1. **Interrupt/kill.** ✅ (M1) Hoje Ctrl+C cancela o stream, mas não mata de forma confiável o
    processo filho de um tool em execução. Corrigir primeiro: handler de sinal que cancela o
    stream **e** encerra o processo filho.
-2. **Modos de permissão.** `ask` / `auto` / `yolo`, com prompt de aprovação antes de tool
+2. **Modos de permissão.** ✅ (M2) `ask` / `auto` / `yolo`, com prompt de aprovação antes de tool
    arriscado (filesystem, shell, rede). Sem isolamento real (sem Docker/namespaces no
    Android) — só aprovação, não sandbox.
-3. **TUI.** Melhorar a UI acima do `reedline` + `crossterm` atuais. Painel de tool calls +
-   status, streaming legível.
-4. **Agent loop real.** No aichat, "agente" = prompt + tools + docs; o loop multi-turn
+3. **TUI.** ✅ (M3, em linha) Melhorar a UI acima do `reedline` + `crossterm` atuais: spinner por
+   fase + render de tool call/result. Painel separado ficou fora (sem `ratatui`).
+4. **Agent loop real.** ✅ (M3) No aichat, "agente" = prompt + tools + docs; o loop multi-turn
    automático (chama tool, devolve resultado, repete até resolver) é raso. Implementar loop
    de verdade.
-5. **Polimento de config** (config do DeepSeek, `models.yaml`, exemplos).
+5. **Polimento de config** 🔄 (M4) (config do DeepSeek, `models.yaml`, exemplos).
 
 ## Fatos técnicos do código
 
@@ -49,6 +52,15 @@ execução confiável e modos de permissão/aprovação. Alvo: Termux no tablet 
 - **Android:** já existe `cfg(target_os = "android")` no `arboard` (clipboard). O código já
   antecipa alvo Android — bom sinal para build em Termux.
 - **Código-fonte:** `src/`. Config: `config.example.yaml`, `models.yaml`, `Argcfile.sh`.
+  - `src/tool/` — built-ins (`builtin.rs`), spawn/kill de processo (`exec.rs`), gate de
+    permissão (`permission.rs`) e `mod.rs` (`RiskClass`, `BUILTIN_TOOLS`, `classify`).
+  - `src/agent.rs` — `agent_turn`, loop multi-step com `max_tool_steps` e abort.
+  - `src/client/deepseek.rs` — client DeepSeek first-class reutilizando o wire format de
+    `openai.rs`; registrado em `client/mod.rs` como `type: deepseek`.
+- **Chaves novas de config:** `approval_mode` (`ask`/`auto`/`yolo`), `max_tool_steps`,
+  `max_tool_output`; env `AICHAT_APPROVAL_MODE`, `AICHAT_MAX_TOOL_STEPS`, `AICHAT_MAX_TOOL_OUTPUT`;
+  flag `--approval-mode`. DeepSeek: env `DEEPSEEK_API_KEY`/`DEEPSEEK_API_BASE`, `api_base`
+  default `https://api.deepseek.com`.
 
 ## Fluxo de trabalho
 
