@@ -14,7 +14,6 @@ use anyhow::{bail, Result};
 /// completion plus tool evaluation and merges the results back into the input
 /// for the next step. The abort signal is checked before each step and after
 /// each response, so a Ctrl+C between tool calls ends the turn cleanly.
-#[cfg_attr(not(test), expect(dead_code))]
 pub async fn agent_turn(
     config: &GlobalConfig,
     mut input: Input,
