@@ -109,7 +109,8 @@ linha e DeepSeek como provider de primeira classe. Tudo aditivo, para permitir r
    `before/after_chat_completion`, autoname e compressão de sessão.
 3. `src/render/`: `print_tool_call` (dimmed, args truncados) e `print_tool_result` (nome, duração,
    exit/erro, nº de linhas); spinner com fase (`Waiting for model` / `Running <tool>`).
-4. Nada de painel/`ratatui`; `IS_STDOUT_TERMINAL == false` mantém o comportamento atual em pipe.
+4. Nada de painel/`ratatui`; `IS_STDOUT_TERMINAL == false` mantém o comportamento atual em pipe
+   (status de tool é TTY-only — pipe fica silencioso, só o texto do modelo).
 
 ### M4 — DeepSeek + docs + Termux
 

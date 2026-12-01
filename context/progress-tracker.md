@@ -89,7 +89,7 @@
 | 2.21 | Testes: truncamento e `fs_edit` ambíguo                                 | B      | ✅     |
 | 2.22 | `shell`/tools externas não herdam segredos do env (`DEEPSEEK_API_KEY`)   | C      | ✅     |
 
-## M3 — Loop unificado + TUI em linha ⬜
+## M3 — Loop unificado + TUI em linha ✅
 
 | #    | Tarefa                                                                  | Classe | Status |
 | ---- | ----------------------------------------------------------------------- | ------ | ------ |
