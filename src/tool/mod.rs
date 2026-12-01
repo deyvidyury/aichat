@@ -6,6 +6,7 @@ use crate::utils::temp_file;
 
 pub(crate) mod builtin;
 pub(crate) mod exec;
+pub(crate) mod permission;
 
 pub(crate) use builtin::declarations;
 

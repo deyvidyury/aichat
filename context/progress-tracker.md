@@ -78,7 +78,7 @@
 | 2.10 | Tool `shell` via `exec.rs`, `$SHELL`/`$PREFIX/bin/sh`                   | C      | ✅     |
 | 2.11 | Tool `http_fetch` via `reqwest`, saída limitada                         | C      | ✅     |
 | 2.12 | Truncamento `max_tool_output` + arquivo temporário                      | B      | ✅     |
-| 2.13 | `permission::decide` pura + matriz modo × classe                        | B      | ⬜     |
+| 2.13 | `permission::decide` pura + matriz modo × classe                        | B      | ✅     |
 | 2.14 | Prompt `y/a/n` + allowlist de sessão                                    | C      | ⬜     |
 | 2.15 | `ToolCall::eval`: builtin → externo → negação vira `Value`              | C      | ⬜     |
 | 2.16 | `Config`: `approval_mode`, `max_tool_steps`, `max_tool_output`          | A      | ⬜     |
