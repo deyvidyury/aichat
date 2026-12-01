@@ -42,15 +42,6 @@ pub(crate) fn live_children() -> Vec<u32> {
 /// `kill_on_drop` means a dropped future cannot leave the process behind.
 /// On unix the child leads its own process group, so a signal can reach its
 /// descendants too (see `kill_tree`).
-// ponytail: real wiring lands in tasks 1.10-1.11 (ToolCall::eval becomes async);
-// the expect then goes unfulfilled and fails the build until it is deleted.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "wired into ToolCall::eval when it becomes async (tasks 1.10-1.11)"
-    )
-)]
 pub(crate) async fn run_child<T: AsRef<OsStr>>(
     cmd: &str,
     args: &[T],

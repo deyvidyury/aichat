@@ -1,5 +1,6 @@
 use crate::{
     config::{Agent, Config, GlobalConfig},
+    tool::exec::run_child,
     utils::*,
 };
 
@@ -199,12 +200,13 @@ impl ToolCall {
 
         cmd_args.push(json_data.to_string());
 
-        let output = match run_llm_function(cmd_name, cmd_args, envs)? {
-            Some(contents) => serde_json::from_str(&contents)
-                .ok()
-                .unwrap_or_else(|| json!({"output": contents})),
-            None => Value::Null,
-        };
+        let output =
+            match run_llm_function_abortable(cmd_name, cmd_args, envs, abort_signal).await? {
+                Some(contents) => serde_json::from_str(&contents)
+                    .ok()
+                    .unwrap_or_else(|| json!({"output": contents})),
+                None => Value::Null,
+            };
 
         Ok(output)
     }
@@ -252,11 +254,11 @@ impl ToolCall {
     }
 }
 
-pub fn run_llm_function(
+fn prepare_tool_run(
     cmd_name: String,
-    cmd_args: Vec<String>,
+    cmd_args: &[String],
     mut envs: HashMap<String, String>,
-) -> Result<Option<String>> {
+) -> Result<(String, HashMap<String, String>, PathBuf)> {
     let prompt = format!("Call {cmd_name} {}", cmd_args.join(" "));
 
     let mut bin_dirs: Vec<PathBuf> = vec![];
@@ -283,20 +285,55 @@ pub fn run_llm_function(
     if *IS_STDOUT_TERMINAL {
         println!("{}", dimmed_text(&prompt));
     }
+    Ok((cmd_name, envs, temp_file))
+}
+
+fn read_tool_output(temp_file: &Path) -> Result<Option<String>> {
+    if !temp_file.exists() {
+        return Ok(None);
+    }
+    let contents = fs::read_to_string(temp_file).context("Failed to retrieve tool call output")?;
+    Ok(if contents.is_empty() {
+        None
+    } else {
+        Some(contents)
+    })
+}
+
+pub fn run_llm_function(
+    cmd_name: String,
+    cmd_args: Vec<String>,
+    envs: HashMap<String, String>,
+) -> Result<Option<String>> {
+    let (cmd_name, envs, temp_file) = prepare_tool_run(cmd_name, &cmd_args, envs)?;
     let exit_code = run_command(&cmd_name, &cmd_args, Some(envs))
         .map_err(|err| anyhow!("Unable to run {cmd_name}, {err}"))?;
     if exit_code != 0 {
         bail!("Tool call exit with {exit_code}");
     }
-    let mut output = None;
-    if temp_file.exists() {
-        let contents =
-            fs::read_to_string(temp_file).context("Failed to retrieve tool call output")?;
-        if !contents.is_empty() {
-            output = Some(contents);
-        }
-    };
-    Ok(output)
+    read_tool_output(&temp_file)
+}
+
+pub async fn run_llm_function_abortable(
+    cmd_name: String,
+    cmd_args: Vec<String>,
+    envs: HashMap<String, String>,
+    abort_signal: &AbortSignal,
+) -> Result<Option<String>> {
+    if abort_signal.aborted() {
+        bail!("Aborted.");
+    }
+    let (cmd_name, envs, temp_file) = prepare_tool_run(cmd_name, &cmd_args, envs)?;
+    let exit_status = run_child(&cmd_name, &cmd_args, Some(envs))
+        .await
+        .map_err(|err| anyhow!("Unable to run {cmd_name}, {err}"))?;
+    if abort_signal.aborted() {
+        bail!("Aborted.");
+    }
+    if !exit_status.success() {
+        bail!("Tool call exit with {exit_status}");
+    }
+    read_tool_output(&temp_file)
 }
 
 #[cfg(windows)]
@@ -345,5 +382,39 @@ mod tests {
         let abort = create_abort_signal();
         let results = eval_tool_calls(&config, vec![], &abort).await.unwrap();
         assert!(results.is_empty());
+    }
+
+    #[tokio::test]
+    async fn run_llm_function_abortable_bails_when_aborted() {
+        let abort = create_abort_signal();
+        abort.set_ctrlc();
+        let err = run_llm_function_abortable("unused".to_string(), vec![], HashMap::new(), &abort)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Aborted"), "got: {err}");
+    }
+
+    #[test]
+    fn prepare_tool_run_sets_output_envs() {
+        let (cmd, envs, out) =
+            prepare_tool_run("faketool".to_string(), &[], HashMap::new()).unwrap();
+        assert_eq!(cmd, "faketool");
+        assert_eq!(
+            envs.get("LLM_OUTPUT").map(String::as_str),
+            out.to_str(),
+            "LLM_OUTPUT must point at the temp file"
+        );
+        assert!(envs.contains_key("PATH"), "PATH must be set");
+    }
+
+    #[test]
+    fn read_tool_output_reads_file() {
+        let path = temp_file("-test-", "");
+        assert_eq!(read_tool_output(&path).unwrap(), None, "missing file");
+        fs::write(&path, "abc").unwrap();
+        assert_eq!(read_tool_output(&path).unwrap().as_deref(), Some("abc"));
+        fs::write(&path, "").unwrap();
+        assert_eq!(read_tool_output(&path).unwrap(), None, "empty file");
+        fs::remove_file(&path).ok();
     }
 }
