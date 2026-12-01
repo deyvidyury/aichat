@@ -121,6 +121,7 @@ pub(crate) async fn dispatch(name: &str, args: &Value) -> Option<Result<Value>> 
     match name {
         "fs_read" => Some(fs_read(args).await),
         "fs_list" => Some(fs_list(args).await),
+        "fs_stat" => Some(fs_stat(args).await),
         _ => None,
     }
 }
@@ -175,6 +176,77 @@ async fn fs_list(args: &Value) -> Result<Value> {
         .map(|(name, kind)| json!({ "name": name, "type": kind }))
         .collect();
     Ok(Value::Array(value))
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+async fn fs_stat(args: &Value) -> Result<Value> {
+    let path = args
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("fs_stat requires a string 'path' argument"))?;
+    let path = resolve_tool_path(path)?;
+    let meta = tokio::fs::symlink_metadata(&path)
+        .await
+        .with_context(|| format!("Failed to stat '{}'", path.display()))?;
+    let file_type = meta.file_type();
+    let kind = if file_type.is_symlink() {
+        "symlink"
+    } else if file_type.is_dir() {
+        "dir"
+    } else if file_type.is_file() {
+        "file"
+    } else {
+        "other"
+    };
+    Ok(json!({
+        "type": kind,
+        "size": meta.len(),
+        "permissions": permissions_string(&meta),
+        "modified": meta.modified().ok().and_then(to_unix_seconds),
+        "created": meta.created().ok().and_then(to_unix_seconds),
+        "is_file": file_type.is_file(),
+        "is_dir": file_type.is_dir(),
+        "is_symlink": file_type.is_symlink(),
+    }))
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+fn permissions_string(meta: &std::fs::Metadata) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode();
+        let mut out = String::with_capacity(9);
+        for (bit, ch) in [
+            (0o400, 'r'),
+            (0o200, 'w'),
+            (0o100, 'x'),
+            (0o040, 'r'),
+            (0o020, 'w'),
+            (0o010, 'x'),
+            (0o004, 'r'),
+            (0o002, 'w'),
+            (0o001, 'x'),
+        ] {
+            out.push(if mode & bit != 0 { ch } else { '-' });
+        }
+        out
+    }
+    #[cfg(not(unix))]
+    {
+        if meta.permissions().readonly() {
+            "readonly".to_string()
+        } else {
+            "read-write".to_string()
+        }
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+fn to_unix_seconds(time: std::time::SystemTime) -> Option<i64> {
+    time.duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs() as i64)
 }
 
 /// Resolves a tool path to a canonical location within the working directory or
@@ -429,6 +501,49 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("list"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn dispatch_routes_fs_stat_and_returns_file_metadata() {
+        let dir = TestDir::new();
+        let file = dir.write("data.txt", "hello world");
+
+        let result = dispatch("fs_stat", &json!({ "path": file.to_string_lossy() }))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result["type"], "file");
+        assert_eq!(result["size"], 11);
+        assert_eq!(result["is_file"], true);
+        assert_eq!(result["is_dir"], false);
+        assert_eq!(result["is_symlink"], false);
+        assert!(result["permissions"].is_string());
+        assert!(result["modified"].is_i64());
+    }
+
+    #[tokio::test]
+    async fn fs_stat_returns_directory_metadata() {
+        let dir = TestDir::new();
+        fs::create_dir(dir.0.join("nested")).unwrap();
+
+        let result = fs_stat(&json!({ "path": dir.0.join("nested").to_string_lossy() }))
+            .await
+            .unwrap();
+        assert_eq!(result["type"], "dir");
+        assert_eq!(result["is_dir"], true);
+        assert_eq!(result["is_file"], false);
+    }
+
+    #[tokio::test]
+    async fn fs_stat_requires_path() {
+        let err = fs_stat(&json!({})).await.unwrap_err();
+        assert!(err.to_string().contains("path"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn fs_stat_rejects_parent_traversal() {
+        let err = fs_stat(&json!({ "path": ".." })).await.unwrap_err();
+        assert!(err.to_string().contains("escapes"), "got: {err}");
     }
 
     #[tokio::test]
