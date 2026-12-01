@@ -176,6 +176,7 @@ pub struct Config {
     #[serde(skip)]
     pub approval_allowlist: HashSet<String>,
     pub approval_mode: ApprovalMode,
+    pub max_tool_steps: usize,
     pub max_tool_output: usize,
 }
 
@@ -243,6 +244,7 @@ impl Default for Config {
             agent: None,
             approval_allowlist: HashSet::new(),
             approval_mode: ApprovalMode::Auto,
+            max_tool_steps: 16,
             max_tool_output: 16000,
         }
     }
@@ -696,6 +698,18 @@ impl Config {
             "highlight" => {
                 let value = value.parse().with_context(|| "Invalid value")?;
                 config.write().highlight = value;
+            }
+            "approval_mode" => {
+                let value = parse_value(value)?;
+                config.write().approval_mode = value.unwrap_or(ApprovalMode::Auto);
+            }
+            "max_tool_steps" => {
+                let value = parse_value(value)?;
+                config.write().max_tool_steps = value.unwrap_or(16);
+            }
+            "max_tool_output" => {
+                let value = parse_value(value)?;
+                config.write().max_tool_output = value.unwrap_or(16000);
             }
             _ => bail!("Unknown key '{key}'"),
         }
@@ -1795,6 +1809,9 @@ impl Config {
                         "rag_reranker_model",
                         "rag_top_k",
                         "max_output_tokens",
+                        "approval_mode",
+                        "max_tool_steps",
+                        "max_tool_output",
                         "dry_run",
                         "function_calling",
                         "stream",
@@ -1854,6 +1871,9 @@ impl Config {
                     .map(|v| v.id())
                     .collect(),
                 "highlight" => complete_bool(self.highlight),
+                "approval_mode" => vec!["ask".into(), "auto".into(), "yolo".into()],
+                "max_tool_steps" => vec![self.max_tool_steps.to_string()],
+                "max_tool_output" => vec![self.max_tool_output.to_string()],
                 _ => vec![],
             };
             values = candidates.into_iter().map(|v| (v, None)).collect();
@@ -2387,6 +2407,15 @@ impl Config {
         }
         if let Some(v) = read_env_value::<String>(&get_env_name("sync_models_url")) {
             self.sync_models_url = v;
+        }
+        if let Some(Some(v)) = read_env_value::<ApprovalMode>(&get_env_name("approval_mode")) {
+            self.approval_mode = v;
+        }
+        if let Some(Some(v)) = read_env_value::<usize>(&get_env_name("max_tool_steps")) {
+            self.max_tool_steps = v;
+        }
+        if let Some(Some(v)) = read_env_value::<usize>(&get_env_name("max_tool_output")) {
+            self.max_tool_output = v;
         }
     }
 

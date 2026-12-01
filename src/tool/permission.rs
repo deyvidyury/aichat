@@ -19,6 +19,21 @@ pub enum ApprovalMode {
     Yolo,
 }
 
+impl std::str::FromStr for ApprovalMode {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "ask" => Ok(ApprovalMode::Ask),
+            "auto" => Ok(ApprovalMode::Auto),
+            "yolo" => Ok(ApprovalMode::Yolo),
+            _ => Err(anyhow::anyhow!(
+                "Invalid approval mode '{s}' (expected 'ask', 'auto' or 'yolo')"
+            )),
+        }
+    }
+}
+
 /// Outcome of a permission decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Decision {
@@ -205,5 +220,17 @@ mod tests {
         let text = approval_prompt_text("fs_read", "{\"path\":\"a.txt\"}", RiskClass::ReadOnly);
         assert!(text.contains("{\"path\":\"a.txt\"}"));
         assert!(text.contains("[ReadOnly]"));
+    }
+
+    #[test]
+    fn approval_mode_parses_from_lowercase() {
+        assert_eq!("ask".parse::<ApprovalMode>().unwrap(), ApprovalMode::Ask);
+        assert_eq!("auto".parse::<ApprovalMode>().unwrap(), ApprovalMode::Auto);
+        assert_eq!("yolo".parse::<ApprovalMode>().unwrap(), ApprovalMode::Yolo);
+    }
+
+    #[test]
+    fn approval_mode_rejects_unknown_value() {
+        assert!("yoloo".parse::<ApprovalMode>().is_err());
     }
 }
