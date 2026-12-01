@@ -172,6 +172,8 @@ pub struct Config {
     pub rag: Option<Arc<Rag>>,
     #[serde(skip)]
     pub agent: Option<Agent>,
+    #[serde(skip)]
+    pub approval_allowlist: HashSet<String>,
 }
 
 impl Default for Config {
@@ -236,6 +238,7 @@ impl Default for Config {
             session: None,
             rag: None,
             agent: None,
+            approval_allowlist: HashSet::new(),
         }
     }
 }

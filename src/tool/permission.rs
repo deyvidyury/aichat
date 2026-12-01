@@ -1,3 +1,9 @@
+use std::collections::HashSet;
+
+use anyhow::Result;
+
+use crate::utils::read_single_key;
+
 use super::RiskClass;
 
 /// How tool calls are gated.
@@ -48,6 +54,67 @@ pub(crate) fn decide(mode: ApprovalMode, class: RiskClass, allowlisted: bool) ->
             RiskClass::Mutating | RiskClass::Shell | RiskClass::Unknown => Decision::Ask,
         },
     }
+}
+
+/// Max chars of the JSON arguments shown in the approval prompt.
+const MAX_PROMPT_ARGS_CHARS: usize = 200;
+
+/// Maps a single approval key to its decision, recording `a` (always) into the
+/// session allowlist.
+#[cfg_attr(not(test), expect(dead_code))]
+fn apply_prompt_key(key: char, allowlist: &mut HashSet<String>, name: &str) -> Decision {
+    match key {
+        'a' => {
+            allowlist.insert(name.to_string());
+            Decision::Allow
+        }
+        'y' => Decision::Allow,
+        _ => Decision::Deny,
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+fn class_label(class: RiskClass) -> &'static str {
+    match class {
+        RiskClass::ReadOnly => "ReadOnly",
+        RiskClass::Mutating => "Mutating",
+        RiskClass::Shell => "Shell",
+        RiskClass::Network => "Network",
+        RiskClass::Unknown => "Unknown",
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+fn approval_prompt_text(name: &str, args: &str, class: RiskClass) -> String {
+    let args = if args.chars().count() > MAX_PROMPT_ARGS_CHARS {
+        let mut preview: String = args.chars().take(MAX_PROMPT_ARGS_CHARS).collect();
+        preview.push_str("...");
+        preview
+    } else {
+        args.to_string()
+    };
+    format!(
+        "⚙ {name}: {args} [{label}]\n  y = allow once · a = always this tool (session) · n = deny ",
+        label = class_label(class)
+    )
+}
+
+/// Interactive approval prompt: shows the tool, truncated arguments and risk
+/// class, then reads `y`/`a`/`n`. `a` allowlists the tool for the session.
+///
+/// Wired into the dispatch in the next task; the terminal read makes it
+/// untestable here, so `allow(dead_code)` stands in for the `expect` pattern
+/// used by the pure helpers below.
+#[allow(dead_code)]
+pub(crate) fn prompt_approval(
+    name: &str,
+    args: &str,
+    class: RiskClass,
+    allowlist: &mut HashSet<String>,
+) -> Result<Decision> {
+    let prompt = approval_prompt_text(name, args, class);
+    let key = read_single_key(&['y', 'a', 'n'], 'n', &prompt)?;
+    Ok(apply_prompt_key(key, allowlist, name))
 }
 
 #[cfg(test)]
@@ -107,5 +174,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn apply_always_records_and_allows() {
+        let mut allowlist = HashSet::new();
+        assert_eq!(
+            apply_prompt_key('a', &mut allowlist, "shell"),
+            Decision::Allow
+        );
+        assert!(allowlist.contains("shell"));
+    }
+
+    #[test]
+    fn apply_allow_and_deny_do_not_record() {
+        let mut allowlist = HashSet::new();
+        assert_eq!(
+            apply_prompt_key('y', &mut allowlist, "shell"),
+            Decision::Allow
+        );
+        assert_eq!(
+            apply_prompt_key('n', &mut allowlist, "shell"),
+            Decision::Deny
+        );
+        assert!(allowlist.is_empty());
+    }
+
+    #[test]
+    fn approval_prompt_text_truncates_args_and_shows_class() {
+        let text = approval_prompt_text("shell", &"x".repeat(500), RiskClass::Shell);
+        assert!(text.contains("shell"));
+        assert!(text.contains("[Shell]"));
+        assert!(text.contains("a = always this tool (session)"));
+        assert!(text.len() < 500, "long args must be truncated: {text}");
+    }
+
+    #[test]
+    fn approval_prompt_text_keeps_short_args_whole() {
+        let text = approval_prompt_text("fs_read", "{\"path\":\"a.txt\"}", RiskClass::ReadOnly);
+        assert!(text.contains("{\"path\":\"a.txt\"}"));
+        assert!(text.contains("[ReadOnly]"));
     }
 }
