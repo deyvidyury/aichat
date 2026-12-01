@@ -62,7 +62,7 @@
 | 1.12 | Abort durante tool encerra o turno (main + repl)                        | B      | ✅     |
 | 1.13 | Tablet: Ctrl+C em tool de 60s, sem órfão                                | E      | ✅     |
 
-## M2 — Built-ins + permissão ⬜
+## M2 — Built-ins + permissão ✅
 
 | #    | Tarefa                                                                  | Classe | Status |
 | ---- | ----------------------------------------------------------------------- | ------ | ------ |
