@@ -7,12 +7,13 @@ use crate::{
 use anyhow::{bail, Result};
 
 /// Runs an agent turn: chat completions looped until the model stops calling
-/// tools or `max_tool_steps` is exceeded.
+/// tools, the turn is aborted, or `max_tool_steps` is exceeded.
 ///
 /// This is the structural seam that replaces the duplicated recursion in
 /// `main.rs::start_directive` and `repl::ask`. Each step performs one
 /// completion plus tool evaluation and merges the results back into the input
-/// for the next step.
+/// for the next step. The abort signal is checked before each step and after
+/// each response, so a Ctrl+C between tool calls ends the turn cleanly.
 #[cfg_attr(not(test), expect(dead_code))]
 pub async fn agent_turn(
     config: &GlobalConfig,
@@ -29,6 +30,7 @@ pub async fn agent_turn(
     let max_steps = config.read().max_tool_steps;
     let mut step = 0;
     loop {
+        ensure_not_aborted(&abort_signal)?;
         config.write().before_chat_completion(&input)?;
         let (output, tool_results) = if !input.stream() || extract_code {
             call_chat_completions(
@@ -45,6 +47,7 @@ pub async fn agent_turn(
         config
             .write()
             .after_chat_completion(&input, &output, &tool_results)?;
+        ensure_not_aborted(&abort_signal)?;
 
         if tool_results.is_empty() {
             return Ok(());
@@ -114,5 +117,15 @@ mod tests {
         let msg = err.to_string();
         assert!(msg.contains("tool steps"), "got: {msg}");
         assert!(msg.contains("16"), "got: {msg}");
+    }
+
+    #[test]
+    fn ensure_not_aborted_errors_only_when_aborted() {
+        let signal = create_abort_signal();
+        assert!(ensure_not_aborted(&signal).is_ok(), "not aborted yet");
+
+        signal.set_ctrlc();
+        let err = ensure_not_aborted(&signal).unwrap_err();
+        assert!(err.to_string().contains("Aborted"), "got: {err}");
     }
 }
