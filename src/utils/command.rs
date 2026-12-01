@@ -90,15 +90,28 @@ fn fallback_shell(is_windows: bool, is_android: bool, prefix: Option<&str>) -> (
     ("/bin/sh".to_string(), "sh".to_string())
 }
 
+fn secret_free_command<T: AsRef<OsStr>>(
+    cmd: &str,
+    args: &[T],
+    envs: Option<HashMap<String, String>>,
+) -> Command {
+    let mut command = Command::new(cmd);
+    let envs = envs.unwrap_or_default();
+    command.args(args.iter()).envs(&envs);
+    let mut names = secret_env_names();
+    names.extend(envs.keys().filter(|name| is_secret_env_name(name)).cloned());
+    for name in names {
+        command.env_remove(name);
+    }
+    command
+}
+
 pub fn run_command<T: AsRef<OsStr>>(
     cmd: &str,
     args: &[T],
     envs: Option<HashMap<String, String>>,
 ) -> Result<i32> {
-    let status = Command::new(cmd)
-        .args(args.iter())
-        .envs(envs.unwrap_or_default())
-        .status()?;
+    let status = secret_free_command(cmd, args, envs).status()?;
     Ok(status.code().unwrap_or_default())
 }
 
@@ -107,10 +120,7 @@ pub fn run_command_with_output<T: AsRef<OsStr>>(
     args: &[T],
     envs: Option<HashMap<String, String>>,
 ) -> Result<(bool, String, String)> {
-    let output = Command::new(cmd)
-        .args(args.iter())
-        .envs(envs.unwrap_or_default())
-        .output()?;
+    let output = secret_free_command(cmd, args, envs).output()?;
     let status = output.status;
     let stdout = std::str::from_utf8(&output.stdout).context("Invalid UTF-8 in stdout")?;
     let stderr = std::str::from_utf8(&output.stderr).context("Invalid UTF-8 in stderr")?;

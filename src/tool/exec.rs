@@ -12,7 +12,7 @@ use parking_lot::Mutex;
 use std::process::Stdio;
 use tokio::process::Command;
 
-use crate::utils::AbortSignal;
+use crate::utils::{is_secret_env_name, secret_env_names, AbortSignal};
 
 static LIVE_CHILDREN: LazyLock<Mutex<HashSet<u32>>> = LazyLock::new(Default::default);
 
@@ -46,13 +46,28 @@ fn base_command<T: AsRef<OsStr>>(
     envs: Option<HashMap<String, String>>,
 ) -> Command {
     let mut command = Command::new(cmd);
-    command
-        .args(args.iter())
-        .envs(envs.unwrap_or_default())
-        .kill_on_drop(true);
+    let envs = envs.unwrap_or_default();
+    command.args(args.iter()).envs(&envs).kill_on_drop(true);
     #[cfg(unix)]
     command.process_group(0);
+    strip_secret_env(&mut command, &envs);
     command
+}
+
+/// Removes secret-bearing env vars so a tool cannot read the provider API
+/// keys the parent uses. Covers both the inherited environment and explicit
+/// overrides.
+fn strip_secret_env(command: &mut Command, overrides: &HashMap<String, String>) {
+    let mut names = secret_env_names();
+    names.extend(
+        overrides
+            .keys()
+            .filter(|name| is_secret_env_name(name))
+            .cloned(),
+    );
+    for name in names {
+        command.env_remove(name);
+    }
 }
 
 /// Runs a child to completion on the tokio runtime.
@@ -318,6 +333,28 @@ mod tests {
             let envs = HashMap::from([("AICHAT_TEST_ENV".to_string(), "ok".to_string())]);
             let status = run_child(cmd, &args, Some(envs)).await.unwrap();
             assert!(status.success(), "env not propagated, got {status:?}");
+        });
+    }
+
+    #[test]
+    fn run_child_strips_secret_env() {
+        let _serial = SPAWN_LOCK.lock();
+        block_on(async {
+            let script = if cfg!(windows) {
+                r#"if defined AICHAT_TEST_API_KEY (exit 1) else (exit 0)"#
+            } else {
+                r#"test -z "$AICHAT_TEST_API_KEY""#
+            };
+            let (cmd, args) = run_script(script);
+            let envs = HashMap::from([(
+                "AICHAT_TEST_API_KEY".to_string(),
+                "should-not-leak".to_string(),
+            )]);
+            let status = run_child(cmd, &args, Some(envs)).await.unwrap();
+            assert!(
+                status.success(),
+                "secret env var leaked into child: {status:?}"
+            );
         });
     }
 

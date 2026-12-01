@@ -62,6 +62,31 @@ pub fn normalize_env_name(value: &str) -> String {
     value.replace('-', "_").to_ascii_uppercase()
 }
 
+/// Whether `name` names a secret-bearing env var that must not reach a child
+/// process (provider API keys, tokens, passwords).
+pub fn is_secret_env_name(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    [
+        "_API_KEY",
+        "_API_TOKEN",
+        "_ACCESS_TOKEN",
+        "_SECRET",
+        "_SECRET_KEY",
+        "_PASSWORD",
+        "_TOKEN",
+    ]
+    .iter()
+    .any(|&suffix| name.ends_with(suffix))
+}
+
+/// Secret-bearing env var names present in the parent process.
+pub fn secret_env_names() -> Vec<String> {
+    env::vars()
+        .filter(|(name, _)| is_secret_env_name(name))
+        .map(|(name, _)| name)
+        .collect()
+}
+
 pub fn parse_bool(value: &str) -> Option<bool> {
     match value {
         "1" | "true" => Some(true),
@@ -297,5 +322,17 @@ mod tests {
         let base = env::temp_dir().join(format!("aichat-tmp-test-{}", uuid::Uuid::new_v4()));
         let nonexistent = base.join("nonexistent-tmp");
         assert_eq!(pick_temp_dir(nonexistent.clone(), false, None), nonexistent);
+    }
+
+    #[test]
+    fn is_secret_env_name_matches_secret_patterns() {
+        assert!(is_secret_env_name("DEEPSEEK_API_KEY"));
+        assert!(is_secret_env_name("openai_api_key"));
+        assert!(is_secret_env_name("GITHUB_TOKEN"));
+        assert!(is_secret_env_name("MY_SECRET_KEY"));
+        assert!(is_secret_env_name("DB_PASSWORD"));
+        assert!(!is_secret_env_name("PATH"));
+        assert!(!is_secret_env_name("SHELL"));
+        assert!(!is_secret_env_name("AICHAT_TEST_ENV"));
     }
 }
