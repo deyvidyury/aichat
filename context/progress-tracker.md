@@ -80,7 +80,7 @@
 | 2.12 | Truncamento `max_tool_output` + arquivo temporário                      | B      | ✅     |
 | 2.13 | `permission::decide` pura + matriz modo × classe                        | B      | ✅     |
 | 2.14 | Prompt `y/a/n` + allowlist de sessão                                    | C      | ✅     |
-| 2.15 | `ToolCall::eval`: builtin → externo → negação vira `Value`              | C      | ⬜     |
+| 2.15 | `ToolCall::eval`: builtin → externo → negação vira `Value`              | D      | ✅     |
 | 2.16 | `Config`: `approval_mode`, `max_tool_steps`, `max_tool_output`          | A      | ⬜     |
 | 2.17 | `config.example.yaml` + env + `--approval-mode`                         | A      | ⬜     |
 | 2.18 | Não-TTY: `Ask` → `Deny` com mensagem                                    | B      | ⬜     |

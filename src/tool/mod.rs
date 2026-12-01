@@ -68,7 +68,6 @@ const BUILTIN_TOOLS: &[ToolSpec] = &[
     },
 ];
 
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn classify(name: &str) -> RiskClass {
     BUILTIN_TOOLS
         .iter()
@@ -79,7 +78,6 @@ pub(crate) fn classify(name: &str) -> RiskClass {
 
 /// Truncates `output` to at most `max` characters, keeping the head and tail
 /// with a marker in between. Returns `None` when no truncation is needed.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn truncate_output(output: &str, max: usize) -> Option<String> {
     let total = output.chars().count();
     if total <= max {
@@ -104,7 +102,6 @@ pub(crate) fn truncate_output(output: &str, max: usize) -> Option<String> {
 
 /// Applies `truncate_output`; when truncation happens, archives the full
 /// output to a temp file and cites it in the returned string.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn truncate_tool_output(output: &str, max: usize) -> Result<String> {
     let Some(truncated) = truncate_output(output, max) else {
         return Ok(output.to_string());

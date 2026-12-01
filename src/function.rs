@@ -1,6 +1,12 @@
 use crate::{
     config::{Agent, Config, GlobalConfig},
-    tool::exec::run_child,
+    tool::{
+        builtin::dispatch,
+        classify,
+        exec::run_child,
+        permission::{decide, prompt_approval, Decision},
+        truncate_tool_output, RiskClass,
+    },
     utils::*,
 };
 
@@ -179,23 +185,48 @@ impl ToolCall {
         if abort_signal.aborted() {
             bail!("Aborted.");
         }
-        let (call_name, cmd_name, mut cmd_args, envs) = match &config.read().agent {
-            Some(agent) => self.extract_call_config_from_agent(config, agent)?,
-            None => self.extract_call_config_from_config(config)?,
-        };
+        let json_data = self.normalize_arguments()?;
+        let class = classify(&self.name);
+        let decision = resolve_permission(config, &self.name, &json_data.to_string(), class)?;
+        if decision == Decision::Deny {
+            return Ok(json!({"error": "denied by user"}));
+        }
 
-        let json_data = if self.arguments.is_object() {
-            self.arguments.clone()
+        if let Some(result) = dispatch(&self.name, &json_data).await {
+            return truncate_value(result?, config.read().max_tool_output);
+        }
+
+        self.eval_external(config, abort_signal, json_data).await
+    }
+
+    fn normalize_arguments(&self) -> Result<Value> {
+        if self.arguments.is_object() {
+            Ok(self.arguments.clone())
         } else if let Some(arguments) = self.arguments.as_str() {
-            let arguments: Value = serde_json::from_str(arguments).map_err(|_| {
-                anyhow!("The call '{call_name}' has invalid arguments: {arguments}")
-            })?;
-            arguments
+            serde_json::from_str(arguments).map_err(|_| {
+                anyhow!(
+                    "The call '{}' has invalid arguments: {arguments}",
+                    self.name
+                )
+            })
         } else {
             bail!(
-                "The call '{call_name}' has invalid arguments: {}",
+                "The call '{}' has invalid arguments: {}",
+                self.name,
                 self.arguments
             );
+        }
+    }
+
+    async fn eval_external(
+        &self,
+        config: &GlobalConfig,
+        abort_signal: &AbortSignal,
+        json_data: Value,
+    ) -> Result<Value> {
+        let (_, cmd_name, mut cmd_args, envs) = match &config.read().agent {
+            Some(agent) => self.extract_call_config_from_agent(config, agent)?,
+            None => self.extract_call_config_from_config(config)?,
         };
 
         cmd_args.push(json_data.to_string());
@@ -208,7 +239,7 @@ impl ToolCall {
                 None => Value::Null,
             };
 
-        Ok(output)
+        truncate_value(output, config.read().max_tool_output)
     }
 
     fn extract_call_config_from_agent(
@@ -251,6 +282,39 @@ impl ToolCall {
             )),
             false => bail!("Unexpected call: {function_name} {}", self.arguments),
         }
+    }
+}
+
+fn resolve_permission(
+    config: &GlobalConfig,
+    name: &str,
+    args: &str,
+    class: RiskClass,
+) -> Result<Decision> {
+    let (mode, allowlisted) = {
+        let config = config.read();
+        (
+            config.approval_mode,
+            config.approval_allowlist.contains(name),
+        )
+    };
+    match decide(mode, class, allowlisted) {
+        Decision::Ask if *IS_STDOUT_TERMINAL => {
+            let mut config = config.write();
+            prompt_approval(name, args, class, &mut config.approval_allowlist)
+        }
+        Decision::Ask => Ok(Decision::Deny),
+        decision => Ok(decision),
+    }
+}
+
+fn truncate_value(value: Value, max: usize) -> Result<Value> {
+    let text = value.to_string();
+    let truncated = truncate_tool_output(&text, max)?;
+    if truncated == text {
+        Ok(value)
+    } else {
+        Ok(json!(truncated))
     }
 }
 
@@ -392,6 +456,29 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("Aborted"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn eval_dispatches_builtin_through_gate() {
+        let config = global_config();
+        let abort = create_abort_signal();
+        let call = ToolCall::new("fs_stat".to_string(), json!({"path": "."}), None);
+        let result = call.eval(&config, &abort).await.unwrap();
+        assert_eq!(result["type"], json!("dir"));
+    }
+
+    #[tokio::test]
+    async fn eval_denies_risky_builtin_in_non_tty_auto_mode() {
+        if *IS_STDOUT_TERMINAL {
+            // The interactive prompt path is validated by hand; attached to a
+            // terminal the prompt would block instead of degrading to deny.
+            return;
+        }
+        let config = global_config();
+        let abort = create_abort_signal();
+        let call = ToolCall::new("shell".to_string(), json!({"command": "echo hi"}), None);
+        let result = call.eval(&config, &abort).await.unwrap();
+        assert_eq!(result, json!({"error": "denied by user"}));
     }
 
     #[test]

@@ -1,15 +1,16 @@
 use std::collections::HashSet;
 
 use anyhow::Result;
+use serde::Deserialize;
 
 use crate::utils::read_single_key;
 
 use super::RiskClass;
 
 /// How tool calls are gated.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code))]
-pub(crate) enum ApprovalMode {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ApprovalMode {
     /// Prompt on every tool call.
     Ask,
     /// Prompt only on risky classes; `ReadOnly` and `Network` run free.
@@ -20,7 +21,6 @@ pub(crate) enum ApprovalMode {
 
 /// Outcome of a permission decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) enum Decision {
     Allow,
     Ask,
@@ -41,7 +41,6 @@ pub(crate) enum Decision {
 /// | Mutating | Ask | Ask  | Allow|
 /// | Shell    | Ask | Ask  | Allow|
 /// | Unknown  | Ask | Ask  | Allow|
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn decide(mode: ApprovalMode, class: RiskClass, allowlisted: bool) -> Decision {
     if allowlisted {
         return Decision::Allow;
@@ -61,7 +60,6 @@ const MAX_PROMPT_ARGS_CHARS: usize = 200;
 
 /// Maps a single approval key to its decision, recording `a` (always) into the
 /// session allowlist.
-#[cfg_attr(not(test), expect(dead_code))]
 fn apply_prompt_key(key: char, allowlist: &mut HashSet<String>, name: &str) -> Decision {
     match key {
         'a' => {
@@ -73,7 +71,6 @@ fn apply_prompt_key(key: char, allowlist: &mut HashSet<String>, name: &str) -> D
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 fn class_label(class: RiskClass) -> &'static str {
     match class {
         RiskClass::ReadOnly => "ReadOnly",
@@ -84,7 +81,6 @@ fn class_label(class: RiskClass) -> &'static str {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 fn approval_prompt_text(name: &str, args: &str, class: RiskClass) -> String {
     let args = if args.chars().count() > MAX_PROMPT_ARGS_CHARS {
         let mut preview: String = args.chars().take(MAX_PROMPT_ARGS_CHARS).collect();
@@ -101,11 +97,6 @@ fn approval_prompt_text(name: &str, args: &str, class: RiskClass) -> String {
 
 /// Interactive approval prompt: shows the tool, truncated arguments and risk
 /// class, then reads `y`/`a`/`n`. `a` allowlists the tool for the session.
-///
-/// Wired into the dispatch in the next task; the terminal read makes it
-/// untestable here, so `allow(dead_code)` stands in for the `expect` pattern
-/// used by the pure helpers below.
-#[allow(dead_code)]
 pub(crate) fn prompt_approval(
     name: &str,
     args: &str,

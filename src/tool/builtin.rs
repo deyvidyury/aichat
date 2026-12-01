@@ -128,7 +128,6 @@ const DEFAULT_HTTP_FETCH_MAX: usize = 200_000;
 /// Runs a built-in tool by name. Returns `None` when `name` is not a built-in,
 /// so the caller falls back to an external tool; the permission decision lives
 /// in `tool::permission` and is applied by the caller before dispatching.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) async fn dispatch(name: &str, args: &Value) -> Option<Result<Value>> {
     match name {
         "fs_read" => Some(fs_read(args).await),
@@ -144,7 +143,6 @@ pub(crate) async fn dispatch(name: &str, args: &Value) -> Option<Result<Value>> 
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 async fn fs_read(args: &Value) -> Result<Value> {
     let path = args
         .get("path")
@@ -157,7 +155,6 @@ async fn fs_read(args: &Value) -> Result<Value> {
     Ok(json!(content))
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 async fn fs_write(args: &Value) -> Result<Value> {
     let path = args
         .get("path")
@@ -176,7 +173,6 @@ async fn fs_write(args: &Value) -> Result<Value> {
     }))
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 async fn fs_edit(args: &Value) -> Result<Value> {
     let path = args
         .get("path")
@@ -217,7 +213,6 @@ async fn fs_edit(args: &Value) -> Result<Value> {
     }))
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 async fn fs_rm(args: &Value) -> Result<Value> {
     let path = args
         .get("path")
@@ -246,7 +241,6 @@ async fn fs_rm(args: &Value) -> Result<Value> {
 /// Runs an arbitrary shell command and returns its exit code and combined
 /// output. Non-zero exit is reported as data, not an error: the model decides
 /// how to react to the failure.
-#[cfg_attr(not(test), expect(dead_code))]
 async fn shell(args: &Value) -> Result<Value> {
     let command = args
         .get("command")
@@ -269,7 +263,6 @@ async fn shell(args: &Value) -> Result<Value> {
 /// Resolves the interpreter for the `shell` tool: `$SHELL` on unix, falling
 /// back to `$PREFIX/bin/sh` on Android (Termux has no `/bin/sh`) and `/bin/sh`
 /// elsewhere; `cmd.exe /C` on Windows.
-#[cfg_attr(not(test), expect(dead_code))]
 fn shell_interpreter() -> (String, String) {
     #[cfg(windows)]
     {
@@ -295,7 +288,6 @@ fn shell_interpreter() -> (String, String) {
 
 /// Fetches an http(s) URL and returns the body as text, capped at
 /// `max_length` bytes (default 200000) to bound memory on the weak device.
-#[cfg_attr(not(test), expect(dead_code))]
 async fn http_fetch(args: &Value) -> Result<Value> {
     let url = args
         .get("url")
@@ -333,7 +325,6 @@ async fn http_fetch(args: &Value) -> Result<Value> {
 
 /// Validates a URL for `http_fetch`: it must parse and use http or https.
 /// Everything else (`file://`, `ftp://`, etc.) is rejected at the boundary.
-#[cfg_attr(not(test), expect(dead_code))]
 fn validate_http_url(url: &str) -> Result<reqwest::Url> {
     let parsed = reqwest::Url::parse(url).with_context(|| format!("Invalid URL '{url}'"))?;
     if !matches!(parsed.scheme(), "http" | "https") {
@@ -342,7 +333,6 @@ fn validate_http_url(url: &str) -> Result<reqwest::Url> {
     Ok(parsed)
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 async fn fs_list(args: &Value) -> Result<Value> {
     let path = args
         .get("path")
@@ -381,7 +371,6 @@ async fn fs_list(args: &Value) -> Result<Value> {
     Ok(Value::Array(value))
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 async fn fs_stat(args: &Value) -> Result<Value> {
     let path = args
         .get("path")
@@ -413,7 +402,6 @@ async fn fs_stat(args: &Value) -> Result<Value> {
     }))
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 fn permissions_string(meta: &std::fs::Metadata) -> String {
     #[cfg(unix)]
     {
@@ -445,7 +433,6 @@ fn permissions_string(meta: &std::fs::Metadata) -> String {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 fn to_unix_seconds(time: std::time::SystemTime) -> Option<i64> {
     time.duration_since(std::time::UNIX_EPOCH)
         .ok()
@@ -456,7 +443,6 @@ const MAX_FILE_SIZE: u64 = 1 << 20;
 const MAX_MATCHES: usize = 200;
 const MAX_LINE_LEN: usize = 200;
 
-#[cfg_attr(not(test), expect(dead_code))]
 async fn fs_search(args: &Value) -> Result<Value> {
     let path = args
         .get("path")
@@ -486,7 +472,6 @@ async fn fs_search(args: &Value) -> Result<Value> {
     Ok(Value::Array(matches))
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 fn walk(dir: &Path, re: &fancy_regex::Regex, out: &mut Vec<Value>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -506,7 +491,6 @@ fn walk(dir: &Path, re: &fancy_regex::Regex, out: &mut Vec<Value>) {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 fn search_file(path: &Path, re: &fancy_regex::Regex, out: &mut Vec<Value>) {
     let Ok(meta) = std::fs::metadata(path) else {
         return;
@@ -532,7 +516,6 @@ fn search_file(path: &Path, re: &fancy_regex::Regex, out: &mut Vec<Value>) {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 fn truncate_line(line: &str) -> String {
     if line.chars().count() <= MAX_LINE_LEN {
         line.to_string()
@@ -544,7 +527,6 @@ fn truncate_line(line: &str) -> String {
 
 /// Returns the canonical roots that bound every tool path: the working
 /// directory and (when available) the home directory.
-#[cfg_attr(not(test), expect(dead_code))]
 fn tool_roots() -> Result<(PathBuf, Option<PathBuf>)> {
     let cwd = std::env::current_dir()
         .context("No current working directory")?
@@ -556,7 +538,6 @@ fn tool_roots() -> Result<(PathBuf, Option<PathBuf>)> {
 
 /// Joins `raw` (after home expansion) against the working directory, rejecting
 /// `..` traversal and absolute paths that `safe_join_path` refuses.
-#[cfg_attr(not(test), expect(dead_code))]
 fn join_tool_path(raw: &str, cwd: &Path) -> Result<PathBuf> {
     let expanded = resolve_home_dir(raw);
     let path = Path::new(&expanded);
@@ -568,7 +549,6 @@ fn join_tool_path(raw: &str, cwd: &Path) -> Result<PathBuf> {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 fn within_roots(canonical: &Path, cwd: &Path, home: Option<&Path>) -> bool {
     canonical.starts_with(cwd) || home.map(|h| canonical.starts_with(h)).unwrap_or(false)
 }
@@ -576,7 +556,6 @@ fn within_roots(canonical: &Path, cwd: &Path, home: Option<&Path>) -> bool {
 /// Resolves a tool path to a canonical location within the working directory or
 /// the home directory. `..` traversal, absolute paths outside those roots and
 /// symlink escapes are all rejected.
-#[cfg_attr(not(test), expect(dead_code))]
 fn resolve_tool_path(raw: &str) -> Result<PathBuf> {
     let raw = raw.trim();
     if raw.is_empty() {
@@ -596,7 +575,6 @@ fn resolve_tool_path(raw: &str) -> Result<PathBuf> {
 /// Resolves a path for a write target, which may not exist yet. Existing paths
 /// (including symlinks) are canonicalized fully so a symlink escape is caught;
 /// a new file is resolved through its canonicalized parent directory.
-#[cfg_attr(not(test), expect(dead_code))]
 fn resolve_tool_path_for_write(raw: &str) -> Result<PathBuf> {
     let raw = raw.trim();
     if raw.is_empty() {

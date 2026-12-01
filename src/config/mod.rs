@@ -18,6 +18,7 @@ use crate::function::{FunctionDeclaration, Functions, ToolResult};
 use crate::rag::Rag;
 use crate::render::{MarkdownRender, RenderOptions};
 use crate::repl::{run_repl_command, split_args_text};
+use crate::tool::permission::ApprovalMode;
 use crate::utils::*;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -174,6 +175,8 @@ pub struct Config {
     pub agent: Option<Agent>,
     #[serde(skip)]
     pub approval_allowlist: HashSet<String>,
+    pub approval_mode: ApprovalMode,
+    pub max_tool_output: usize,
 }
 
 impl Default for Config {
@@ -239,6 +242,8 @@ impl Default for Config {
             rag: None,
             agent: None,
             approval_allowlist: HashSet::new(),
+            approval_mode: ApprovalMode::Auto,
+            max_tool_output: 16000,
         }
     }
 }
