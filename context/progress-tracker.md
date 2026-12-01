@@ -109,10 +109,10 @@
 
 | #   | Tarefa                                                                  | Classe | Status |
 | --- | ----------------------------------------------------------------------- | ------ | ------ |
-| 4.1 | `client/deepseek.rs`: config + client sobre `openai.rs`                  | B      | ⬜     |
-| 4.2 | Registrar `type: deepseek` em `client/mod.rs`                            | A      | ⬜     |
-| 4.3 | `DEEPSEEK_API_KEY` + `api_base` default                                  | A      | ⬜     |
-| 4.4 | `config.example.yaml`: bloco `deepseek`                                  | A      | ⬜     |
+| 4.1 | `client/deepseek.rs`: config + client sobre `openai.rs`                  | B      | ✅     |
+| 4.2 | Registrar `type: deepseek` em `client/mod.rs`                            | A      | ✅     |
+| 4.3 | `DEEPSEEK_API_KEY` + `api_base` default                                  | A      | ✅     |
+| 4.4 | `config.example.yaml`: bloco `deepseek`                                  | A      | ✅     |
 | 4.5 | README: DeepSeek, modos de permissão, crédito ao upstream                | A      | ⬜     |
 | 4.6 | `AGENTS.md`: arquivos/chaves novos e estado das prioridades              | A      | ⬜     |
 | 4.7 | Docs build Termux + `adb push` + roteiro de teste                        | A      | ⬜     |
