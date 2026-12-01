@@ -82,7 +82,7 @@
 | 2.14 | Prompt `y/a/n` + allowlist de sessão                                    | C      | ✅     |
 | 2.15 | `ToolCall::eval`: builtin → externo → negação vira `Value`              | D      | ✅     |
 | 2.16 | `Config`: `approval_mode`, `max_tool_steps`, `max_tool_output`          | A      | ✅     |
-| 2.17 | `config.example.yaml` + env + `--approval-mode`                         | A      | ⬜     |
+| 2.17 | `config.example.yaml` + env + `--approval-mode`                         | A      | ✅     |
 | 2.18 | Não-TTY: `Ask` → `Deny` com mensagem                                    | B      | ⬜     |
 | 2.19 | `detect_shell` Android: `$PREFIX/bin/sh`, nunca `/bin/sh`               | B      | ⬜     |
 | 2.20 | `env::temp_dir()` validado no Android                                   | B      | ⬜     |
