@@ -56,10 +56,11 @@ fn truncate_display(text: &str, max: usize) -> String {
     }
 }
 
-/// Prints the status line for a tool call before it runs (TTY only).
-pub fn print_tool_call(name: &str, args: &str, class: RiskClass) {
-    if !*IS_STDOUT_TERMINAL {
-        return;
+/// Formats the status line for a tool call, or `None` when there is no
+/// terminal to draw it on (pipe mode stays silent).
+fn tool_call_line(name: &str, args: &str, class: RiskClass, tty: bool) -> Option<String> {
+    if !tty {
+        return None;
     }
     let args = truncate_display(args, MAX_TOOL_CALL_ARGS_CHARS);
     let head = format!("  → {name} \"{args}\"");
@@ -69,7 +70,14 @@ pub fn print_tool_call(name: &str, args: &str, class: RiskClass) {
     } else {
         dimmed_text(&label)
     };
-    println!("{} {}", dimmed_text(&head), label);
+    Some(format!("{} {}", dimmed_text(&head), label))
+}
+
+/// Prints the status line for a tool call before it runs (TTY only).
+pub fn print_tool_call(name: &str, args: &str, class: RiskClass) {
+    if let Some(line) = tool_call_line(name, args, class, *IS_STDOUT_TERMINAL) {
+        println!("{line}");
+    }
 }
 
 /// Max preview lines shown under a failed tool result.
@@ -154,10 +162,16 @@ fn summarize_tool_result(output: &Value) -> ToolResultSummary {
     }
 }
 
-/// Prints the status line for a tool result after it runs (TTY only).
-pub fn print_tool_result(name: &str, output: &Value, duration: Duration) {
-    if !*IS_STDOUT_TERMINAL {
-        return;
+/// Formats the status lines for a tool result, or `None` when there is no
+/// terminal to draw on (pipe mode stays silent).
+fn tool_result_lines(
+    name: &str,
+    output: &Value,
+    duration: Duration,
+    tty: bool,
+) -> Option<Vec<String>> {
+    if !tty {
+        return None;
     }
     let summary = summarize_tool_result(output);
     let symbol = if summary.ok {
@@ -170,11 +184,25 @@ pub fn print_tool_result(name: &str, output: &Value, duration: Duration) {
     } else {
         format!("{:.2}s, {}", duration.as_secs_f64(), summary.meta)
     };
-    println!("  {symbol} {name} {}", dimmed_text(&format!("({meta})")));
+    let mut lines = vec![format!(
+        "  {symbol} {name} {}",
+        dimmed_text(&format!("({meta})"))
+    )];
     if let Some(preview) = &summary.preview {
         for line in preview {
-            println!("{}", dimmed_text(&format!("    {line}")));
+            lines.push(dimmed_text(&format!("    {line}")));
         }
+    }
+    Some(lines)
+}
+
+/// Prints the status line for a tool result after it runs (TTY only).
+pub fn print_tool_result(name: &str, output: &Value, duration: Duration) {
+    let Some(lines) = tool_result_lines(name, output, duration, *IS_STDOUT_TERMINAL) else {
+        return;
+    };
+    for line in lines {
+        println!("{line}");
     }
 }
 
@@ -241,5 +269,27 @@ mod tests {
     fn line_count_label_singular_and_plural() {
         assert_eq!(line_count_label(1), "1 line");
         assert_eq!(line_count_label(12), "12 lines");
+    }
+
+    #[test]
+    fn tool_call_line_is_silent_in_pipe() {
+        assert!(tool_call_line("shell", r#"{"command":"ls"}"#, RiskClass::Shell, false).is_none());
+    }
+
+    #[test]
+    fn tool_call_line_renders_in_tty() {
+        assert!(tool_call_line("shell", r#"{"command":"ls"}"#, RiskClass::Shell, true).is_some());
+    }
+
+    #[test]
+    fn tool_result_lines_are_silent_in_pipe() {
+        let output = json!({"exit_code": 0, "stdout": "hi", "stderr": ""});
+        assert!(tool_result_lines("shell", &output, Duration::from_secs(1), false).is_none());
+    }
+
+    #[test]
+    fn tool_result_lines_render_in_tty() {
+        let output = json!({"exit_code": 0, "stdout": "hi", "stderr": ""});
+        assert!(tool_result_lines("shell", &output, Duration::from_secs(1), true).is_some());
     }
 }
