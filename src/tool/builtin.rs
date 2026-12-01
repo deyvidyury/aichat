@@ -125,6 +125,7 @@ pub(crate) async fn dispatch(name: &str, args: &Value) -> Option<Result<Value>> 
         "fs_search" => Some(fs_search(args).await),
         "fs_write" => Some(fs_write(args).await),
         "fs_edit" => Some(fs_edit(args).await),
+        "fs_rm" => Some(fs_rm(args).await),
         _ => None,
     }
 }
@@ -200,6 +201,32 @@ async fn fs_edit(args: &Value) -> Result<Value> {
         "matches": matches,
         "bytes_written": edited.len(),
     }))
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+async fn fs_rm(args: &Value) -> Result<Value> {
+    let path = args
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("fs_rm requires a string 'path' argument"))?;
+    let path = resolve_tool_path(path)?;
+    let meta = tokio::fs::symlink_metadata(&path)
+        .await
+        .with_context(|| format!("Failed to inspect '{}'", path.display()))?;
+    if meta.is_dir() {
+        tokio::fs::remove_dir(&path).await.with_context(|| {
+            format!(
+                "Failed to remove directory '{}' (only empty directories are supported)",
+                path.display()
+            )
+        })?;
+        Ok(json!({ "removed": "directory" }))
+    } else {
+        tokio::fs::remove_file(&path)
+            .await
+            .with_context(|| format!("Failed to remove '{}'", path.display()))?;
+        Ok(json!({ "removed": "file" }))
+    }
 }
 
 #[cfg_attr(not(test), expect(dead_code))]
@@ -797,6 +824,60 @@ mod tests {
     #[tokio::test]
     async fn fs_edit_rejects_parent_traversal() {
         let err = fs_edit(&json!({ "path": "../out.txt", "search": "a", "replace": "b" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("escapes"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn dispatch_routes_fs_rm_and_removes_file() {
+        let dir = TestDir::new();
+        let file = dir.write("gone.txt", "bye");
+
+        let result = dispatch("fs_rm", &json!({ "path": file.to_string_lossy() }))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result["removed"], "file");
+        assert!(!file.exists());
+    }
+
+    #[tokio::test]
+    async fn fs_rm_removes_empty_directory() {
+        let dir = TestDir::new();
+        let empty = dir.0.join("empty");
+        fs::create_dir(&empty).unwrap();
+
+        let result = fs_rm(&json!({ "path": empty.to_string_lossy() }))
+            .await
+            .unwrap();
+        assert_eq!(result["removed"], "directory");
+        assert!(!empty.exists());
+    }
+
+    #[tokio::test]
+    async fn fs_rm_rejects_non_empty_directory() {
+        let dir = TestDir::new();
+        let populated = dir.0.join("populated");
+        fs::create_dir(&populated).unwrap();
+        fs::write(populated.join("child.txt"), "x").unwrap();
+
+        let err = fs_rm(&json!({ "path": populated.to_string_lossy() }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("directory"), "got: {err}");
+        assert!(populated.exists());
+    }
+
+    #[tokio::test]
+    async fn fs_rm_requires_path() {
+        let err = fs_rm(&json!({})).await.unwrap_err();
+        assert!(err.to_string().contains("path"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn fs_rm_rejects_parent_traversal() {
+        let err = fs_rm(&json!({ "path": "../outside.txt" }))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("escapes"), "got: {err}");
