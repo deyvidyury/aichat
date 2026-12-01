@@ -44,7 +44,7 @@
 | 0.2 | `context/workflow.md` registrado em `AGENTS.md` § Fluxo            | A      | ✅     |
 | 0.3 | Baseline clippy 1.100 limpa (`-D warnings` verde)                  | A      | ✅     |
 
-## M1 — Interrupt/kill ⬜
+## M1 — Interrupt/kill ✅
 
 | #    | Tarefa                                                                  | Classe | Status |
 | ---- | ----------------------------------------------------------------------- | ------ | ------ |
@@ -60,7 +60,7 @@
 | 1.10 | `eval_tool_calls` async + `&AbortSignal`; call sites compilam           | B      | ✅     |
 | 1.11 | `run_llm_function_abortable` usada pelo eval (tool externa abortável)   | C      | ✅     |
 | 1.12 | Abort durante tool encerra o turno (main + repl)                        | B      | ✅     |
-| 1.13 | Tablet: Ctrl+C em tool de 60s, sem órfão                                | E      | ⬜     |
+| 1.13 | Tablet: Ctrl+C em tool de 60s, sem órfão                                | E      | ✅     |
 
 ## M2 — Built-ins + permissão ⬜
 
