@@ -118,6 +118,12 @@ clients:
   #     proxy: socks5://127.0.0.1:1080                # Set proxy
   #     connect_timeout: 10                           # Set timeout in seconds for connect to api
 
+  # DeepSeek is the first-class provider of this fork.
+  # See https://api-docs.deepseek.com/
+  - type: deepseek
+    api_base: https://api.deepseek.com               # Optional; defaults to this
+    api_key: xxx                                      # Or set DEEPSEEK_API_KEY
+
   # See https://platform.openai.com/docs/quickstart
   - type: openai
     api_base: https://api.openai.com/v1               # Optional
@@ -268,12 +274,6 @@ clients:
   - type: openai-compatible
     name: moonshot
     api_base: https://api.moonshot.cn/v1
-    api_key: xxx
-
-  # See https://platform.deepseek.com/api-docs/
-  - type: openai-compatible
-    name: deepseek
-    api_base: https://api.deepseek.com
     api_key: xxx
 
   # See https://open.bigmodel.cn/dev/howuse/introduction
