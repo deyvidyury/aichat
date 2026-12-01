@@ -34,8 +34,9 @@ linha e DeepSeek como provider de primeira classe. Tudo aditivo, para permitir r
   duplicada (`main.rs::start_directive` e `repl::ask`) sai.
 - **TUI em linha** (status de call/resultado + spinner por fase), sem `ratatui` e sem painel com
   scroll region.
-- **DeepSeek por alias de tipo** sobre `openai-compatible` (preset de `api_base` +
-  `DEEPSEEK_API_KEY`), sem client próprio.
+- **DeepSeek first-class**: `type: deepseek` com client próprio (`src/client/deepseek.rs`),
+  preset de `api_base` (`https://api.deepseek.com`) e `DEEPSEEK_API_KEY`, reaproveitando o wire
+  format de `openai.rs`. `openai-compatible` continua para os demais provedores.
 - **4 marcos** em commits/branches separados; build no tablet em M1 e ao final.
 - **Sync com upstream**: arquivos aditivos + hooks pontuais.
 
