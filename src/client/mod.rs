@@ -14,6 +14,7 @@ pub use stream::*;
 
 register_client!(
     (openai, "openai", OpenAIConfig, OpenAIClient),
+    (deepseek, "deepseek", DeepSeekConfig, DeepSeekClient),
     (
         openai_compatible,
         "openai-compatible",
@@ -33,14 +34,13 @@ register_client!(
     (bedrock, "bedrock", BedrockConfig, BedrockClient),
 );
 
-pub const OPENAI_COMPATIBLE_PROVIDERS: [(&str, &str); 18] = [
+pub const OPENAI_COMPATIBLE_PROVIDERS: [(&str, &str); 17] = [
     ("ai21", "https://api.ai21.com/studio/v1"),
     (
         "cloudflare",
         "https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/v1",
     ),
     ("deepinfra", "https://api.deepinfra.com/v1/openai"),
-    ("deepseek", "https://api.deepseek.com"),
     ("ernie", "https://qianfan.baidubce.com/v2"),
     ("github", "https://models.inference.ai.azure.com"),
     ("groq", "https://api.groq.com/openai/v1"),
