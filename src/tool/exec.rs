@@ -9,6 +9,7 @@ use std::{
 use anyhow::bail;
 use anyhow::Result;
 use parking_lot::Mutex;
+use std::process::Stdio;
 use tokio::process::Command;
 
 use crate::utils::AbortSignal;
@@ -37,6 +38,23 @@ pub(crate) fn live_children() -> Vec<u32> {
     pids
 }
 
+/// Builds a child command with the abort guarantees shared by every tool
+/// runner: `kill_on_drop`, and on unix a dedicated process group.
+fn base_command<T: AsRef<OsStr>>(
+    cmd: &str,
+    args: &[T],
+    envs: Option<HashMap<String, String>>,
+) -> Command {
+    let mut command = Command::new(cmd);
+    command
+        .args(args.iter())
+        .envs(envs.unwrap_or_default())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    command.process_group(0);
+    command
+}
+
 /// Runs a child to completion on the tokio runtime.
 ///
 /// `kill_on_drop` means a dropped future cannot leave the process behind.
@@ -47,16 +65,35 @@ pub(crate) async fn run_child<T: AsRef<OsStr>>(
     args: &[T],
     envs: Option<HashMap<String, String>>,
 ) -> Result<ExitStatus> {
-    let mut command = Command::new(cmd);
-    command
-        .args(args.iter())
-        .envs(envs.unwrap_or_default())
-        .kill_on_drop(true);
-    #[cfg(unix)]
-    command.process_group(0);
-    let mut child = command.spawn()?;
+    let mut child = base_command(cmd, args, envs).spawn()?;
     let _guard = child.id().map(ChildGuard::new);
     Ok(child.wait().await?)
+}
+
+/// Captured output of a child process that has run to completion.
+pub(crate) struct ChildOutput {
+    pub status: ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// Runs a child to completion, capturing its stdout and stderr, with the same
+/// abort guarantees as `run_child`.
+pub(crate) async fn run_child_capture<T: AsRef<OsStr>>(
+    cmd: &str,
+    args: &[T],
+    envs: Option<HashMap<String, String>>,
+) -> Result<ChildOutput> {
+    let mut command = base_command(cmd, args, envs);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let child = command.spawn()?;
+    let _guard = child.id().map(ChildGuard::new);
+    let output = child.wait_with_output().await?;
+    Ok(ChildOutput {
+        status: output.status,
+        stdout: output.stdout,
+        stderr: output.stderr,
+    })
 }
 
 #[cfg(unix)]
@@ -248,6 +285,23 @@ mod tests {
             let (cmd, args) = run_script("exit 3");
             let status = run_child(cmd, &args, None).await.unwrap();
             assert_eq!(status.code(), Some(3));
+        });
+    }
+
+    #[test]
+    fn run_child_capture_captures_stdout() {
+        let _serial = SPAWN_LOCK.lock();
+        block_on(async {
+            let script = if cfg!(windows) {
+                "echo hello"
+            } else {
+                "printf hello"
+            };
+            let (cmd, args) = run_script(script);
+            let output = run_child_capture(cmd, &args, None).await.unwrap();
+            assert!(output.status.success(), "status: {:?}", output.status);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(stdout.contains("hello"), "stdout was {stdout:?}");
         });
     }
 

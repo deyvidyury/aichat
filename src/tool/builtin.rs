@@ -5,6 +5,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 
 use crate::function::{FunctionDeclaration, JsonSchema};
+use crate::tool::exec::run_child_capture;
 use crate::utils::{resolve_home_dir, safe_join_path};
 
 /// Static JSON declarations of the built-in tools. These are exposed to the
@@ -126,6 +127,7 @@ pub(crate) async fn dispatch(name: &str, args: &Value) -> Option<Result<Value>> 
         "fs_write" => Some(fs_write(args).await),
         "fs_edit" => Some(fs_edit(args).await),
         "fs_rm" => Some(fs_rm(args).await),
+        "shell" => Some(shell(args).await),
         _ => None,
     }
 }
@@ -226,6 +228,56 @@ async fn fs_rm(args: &Value) -> Result<Value> {
             .await
             .with_context(|| format!("Failed to remove '{}'", path.display()))?;
         Ok(json!({ "removed": "file" }))
+    }
+}
+
+/// Runs an arbitrary shell command and returns its exit code and combined
+/// output. Non-zero exit is reported as data, not an error: the model decides
+/// how to react to the failure.
+#[cfg_attr(not(test), expect(dead_code))]
+async fn shell(args: &Value) -> Result<Value> {
+    let command = args
+        .get("command")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("shell requires a string 'command' argument"))?;
+    if command.trim().is_empty() {
+        bail!("shell requires a non-empty 'command' string");
+    }
+    let (interpreter, flag) = shell_interpreter();
+    let output = run_child_capture(&interpreter, &[flag.as_str(), command], None)
+        .await
+        .with_context(|| format!("Failed to run shell '{interpreter}'"))?;
+    Ok(json!({
+        "exit_code": output.status.code(),
+        "stdout": String::from_utf8_lossy(&output.stdout),
+        "stderr": String::from_utf8_lossy(&output.stderr),
+    }))
+}
+
+/// Resolves the interpreter for the `shell` tool: `$SHELL` on unix, falling
+/// back to `$PREFIX/bin/sh` on Android (Termux has no `/bin/sh`) and `/bin/sh`
+/// elsewhere; `cmd.exe /C` on Windows.
+#[cfg_attr(not(test), expect(dead_code))]
+fn shell_interpreter() -> (String, String) {
+    #[cfg(windows)]
+    {
+        ("cmd.exe".to_string(), "/C".to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(shell) = std::env::var("SHELL") {
+            if !shell.is_empty() {
+                return (shell, "-c".to_string());
+            }
+        }
+        #[cfg(target_os = "android")]
+        if let Ok(prefix) = std::env::var("PREFIX") {
+            let sh = format!("{prefix}/bin/sh");
+            if std::path::Path::new(&sh).exists() {
+                return (sh, "-c".to_string());
+            }
+        }
+        ("/bin/sh".to_string(), "-c".to_string())
     }
 }
 
@@ -1052,5 +1104,54 @@ mod tests {
     #[tokio::test]
     async fn dispatch_returns_none_for_unknown_tool() {
         assert!(dispatch("not_a_builtin", &json!({})).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn shell_captures_stdout_and_exit_code() {
+        let script = if cfg!(windows) {
+            "echo hello"
+        } else {
+            "printf hello"
+        };
+        let result = shell(&json!({ "command": script })).await.unwrap();
+        assert_eq!(result["exit_code"], json!(0));
+        assert!(
+            result["stdout"].as_str().unwrap().contains("hello"),
+            "stdout was {:?}",
+            result["stdout"]
+        );
+    }
+
+    #[tokio::test]
+    async fn shell_captures_nonzero_exit_as_data() {
+        let result = shell(&json!({ "command": "exit 7" })).await.unwrap();
+        assert_eq!(result["exit_code"], json!(7));
+    }
+
+    #[tokio::test]
+    async fn shell_captures_stderr() {
+        let script = if cfg!(windows) {
+            "echo err 1>&2"
+        } else {
+            "echo err >&2"
+        };
+        let result = shell(&json!({ "command": script })).await.unwrap();
+        assert!(
+            result["stderr"].as_str().unwrap().contains("err"),
+            "stderr was {:?}",
+            result["stderr"]
+        );
+    }
+
+    #[tokio::test]
+    async fn shell_requires_command() {
+        let err = shell(&json!({})).await.unwrap_err();
+        assert!(err.to_string().contains("command"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn shell_rejects_empty_command() {
+        let err = shell(&json!({ "command": "   " })).await.unwrap_err();
+        assert!(err.to_string().contains("non-empty"), "got: {err}");
     }
 }
