@@ -1709,6 +1709,8 @@ impl Config {
                         .filter(|v| !tool_names.contains(&v.name)),
                 );
                 functions = agent_functions;
+                // Built-ins are exposed to the model only in agent mode.
+                functions.extend(crate::tool::declarations().iter().cloned());
             }
         };
         if functions.is_empty() {

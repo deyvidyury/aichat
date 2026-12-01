@@ -1,4 +1,7 @@
+pub(crate) mod builtin;
 pub(crate) mod exec;
+
+pub(crate) use builtin::declarations;
 
 /// Risk class of a tool. Drives the permission gate: `auto` only auto-allows
 /// `ReadOnly` and `Network`; `Mutating`, `Shell` and `Unknown` still prompt.
