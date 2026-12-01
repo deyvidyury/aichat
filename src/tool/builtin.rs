@@ -124,6 +124,7 @@ pub(crate) async fn dispatch(name: &str, args: &Value) -> Option<Result<Value>> 
         "fs_stat" => Some(fs_stat(args).await),
         "fs_search" => Some(fs_search(args).await),
         "fs_write" => Some(fs_write(args).await),
+        "fs_edit" => Some(fs_edit(args).await),
         _ => None,
     }
 }
@@ -157,6 +158,47 @@ async fn fs_write(args: &Value) -> Result<Value> {
         .with_context(|| format!("Failed to write '{}'", path.display()))?;
     Ok(json!({
         "bytes_written": content.len(),
+    }))
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+async fn fs_edit(args: &Value) -> Result<Value> {
+    let path = args
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("fs_edit requires a string 'path' argument"))?;
+    let search = args
+        .get("search")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("fs_edit requires a string 'search' argument"))?;
+    let replace = args
+        .get("replace")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("fs_edit requires a string 'replace' argument"))?;
+    if search.is_empty() {
+        bail!("fs_edit requires a non-empty 'search' string");
+    }
+    let path = resolve_tool_path(path)?;
+    let content = tokio::fs::read_to_string(&path)
+        .await
+        .with_context(|| format!("Failed to read '{}'", path.display()))?;
+    let matches = content.matches(search).count();
+    if matches == 0 {
+        bail!("fs_edit: search string not found in '{}'", path.display());
+    }
+    if matches > 1 {
+        bail!(
+            "fs_edit: search string matches {matches} times in '{}', expected exactly one",
+            path.display()
+        );
+    }
+    let edited = content.replacen(search, replace, 1);
+    tokio::fs::write(&path, edited.as_bytes())
+        .await
+        .with_context(|| format!("Failed to write '{}'", path.display()))?;
+    Ok(json!({
+        "matches": matches,
+        "bytes_written": edited.len(),
     }))
 }
 
@@ -689,6 +731,75 @@ mod tests {
         assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
 
         let _ = fs::remove_file(&outside);
+    }
+
+    #[tokio::test]
+    async fn dispatch_routes_fs_edit_and_replaces_once() {
+        let dir = TestDir::new();
+        let file = dir.write("note.txt", "hello world");
+
+        let result = dispatch(
+            "fs_edit",
+            &json!({ "path": file.to_string_lossy(), "search": "world", "replace": "there" }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result["matches"], 1);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "hello there");
+    }
+
+    #[tokio::test]
+    async fn fs_edit_rejects_multiple_matches() {
+        let dir = TestDir::new();
+        let file = dir.write("note.txt", "foo foo");
+
+        let err =
+            fs_edit(&json!({ "path": file.to_string_lossy(), "search": "foo", "replace": "bar" }))
+                .await
+                .unwrap_err();
+        assert!(err.to_string().contains("2 times"), "got: {err}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "foo foo");
+    }
+
+    #[tokio::test]
+    async fn fs_edit_rejects_missing_match() {
+        let dir = TestDir::new();
+        let file = dir.write("note.txt", "hello");
+
+        let err =
+            fs_edit(&json!({ "path": file.to_string_lossy(), "search": "zzz", "replace": "x" }))
+                .await
+                .unwrap_err();
+        assert!(err.to_string().contains("not found"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn fs_edit_requires_args() {
+        let err = fs_edit(&json!({ "search": "a", "replace": "b" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("path"), "got: {err}");
+        let err = fs_edit(&json!({ "path": ".", "replace": "b" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("search"), "got: {err}");
+        let err = fs_edit(&json!({ "path": ".", "search": "a" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("replace"), "got: {err}");
+        let err = fs_edit(&json!({ "path": ".", "search": "", "replace": "b" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("non-empty"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn fs_edit_rejects_parent_traversal() {
+        let err = fs_edit(&json!({ "path": "../out.txt", "search": "a", "replace": "b" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("escapes"), "got: {err}");
     }
 
     #[tokio::test]
