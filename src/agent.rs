@@ -6,16 +6,17 @@ use crate::{
 
 use anyhow::{bail, Result};
 
-/// Runs a single agent step: one chat completion plus tool evaluation.
+/// Runs an agent turn: chat completions looped until the model stops calling
+/// tools or `max_tool_steps` is exceeded.
 ///
 /// This is the structural seam that replaces the duplicated recursion in
-/// `main.rs::start_directive` and `repl::ask`. The multi-step loop, step limit
-/// and abort-between-steps arrive in later tasks; for now it performs exactly
-/// one completion and returns without feeding tool results back.
+/// `main.rs::start_directive` and `repl::ask`. Each step performs one
+/// completion plus tool evaluation and merges the results back into the input
+/// for the next step.
 #[cfg_attr(not(test), expect(dead_code))]
 pub async fn agent_turn(
     config: &GlobalConfig,
-    input: Input,
+    mut input: Input,
     extract_code: bool,
     abort_signal: AbortSignal,
 ) -> Result<()> {
@@ -25,29 +26,45 @@ pub async fn agent_turn(
     }
 
     let client = input.create_client()?;
-    config.write().before_chat_completion(&input)?;
-    let (output, tool_results) = if !input.stream() || extract_code {
-        call_chat_completions(
-            &input,
-            true,
-            extract_code,
-            client.as_ref(),
-            abort_signal.clone(),
-        )
-        .await?
-    } else {
-        call_chat_completions_streaming(&input, client.as_ref(), abort_signal.clone()).await?
-    };
-    config
-        .write()
-        .after_chat_completion(&input, &output, &tool_results)?;
+    let max_steps = config.read().max_tool_steps;
+    let mut step = 0;
+    loop {
+        config.write().before_chat_completion(&input)?;
+        let (output, tool_results) = if !input.stream() || extract_code {
+            call_chat_completions(
+                &input,
+                true,
+                extract_code,
+                client.as_ref(),
+                abort_signal.clone(),
+            )
+            .await?
+        } else {
+            call_chat_completions_streaming(&input, client.as_ref(), abort_signal.clone()).await?
+        };
+        config
+            .write()
+            .after_chat_completion(&input, &output, &tool_results)?;
 
-    Ok(())
+        if tool_results.is_empty() {
+            return Ok(());
+        }
+        step += 1;
+        ensure_within_step_limit(step, max_steps)?;
+        input = input.merge_tool_results(output, tool_results);
+    }
 }
 
 fn ensure_not_aborted(abort_signal: &AbortSignal) -> Result<()> {
     if abort_signal.aborted() {
         bail!("Aborted.");
+    }
+    Ok(())
+}
+
+fn ensure_within_step_limit(step: usize, max_steps: usize) -> Result<()> {
+    if step > max_steps {
+        bail!("Maximum number of tool steps reached ({max_steps}).");
     }
     Ok(())
 }
@@ -83,5 +100,19 @@ mod tests {
         let input = Input::from_str(&config, "hi", None);
         let err = agent_turn(&config, input, false, abort).await.unwrap_err();
         assert!(err.to_string().contains("Aborted"), "got: {err}");
+    }
+
+    #[test]
+    fn step_limit_allows_up_to_max_steps() {
+        assert!(ensure_within_step_limit(1, 16).is_ok());
+        assert!(ensure_within_step_limit(16, 16).is_ok());
+    }
+
+    #[test]
+    fn step_limit_errors_beyond_max_steps() {
+        let err = ensure_within_step_limit(17, 16).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("tool steps"), "got: {msg}");
+        assert!(msg.contains("16"), "got: {msg}");
     }
 }

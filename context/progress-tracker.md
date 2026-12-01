@@ -94,7 +94,7 @@
 | #    | Tarefa                                                                  | Classe | Status |
 | ---- | ----------------------------------------------------------------------- | ------ | ------ |
 | 3.1  | `agent.rs`: `agent_turn` de 1 passo (sem loop)                          | D      | ✅     |
-| 3.2  | Loop + `max_tool_steps` + erro claro ao estourar                        | B      | ⬜     |
+| 3.2  | Loop + `max_tool_steps` + erro claro ao estourar                        | B      | ✅     |
 | 3.3  | Abort entre steps                                                       | B      | ⬜     |
 | 3.4  | `start_directive` (main.rs) usa `agent_turn`                            | B      | ⬜     |
 | 3.5  | `repl::ask` usa `agent_turn`                                            | B      | ⬜     |
