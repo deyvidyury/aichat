@@ -71,6 +71,10 @@ completo). Antes de codar qualquer tarefa:
 
 Nada de tarefa sem teste, nada de duas tarefas no mesmo commit, nada de `review` por tarefa.
 
+**Uma tarefa por vez, sempre.** Focar numa única tarefa até fechá-la verde (commit + ✅ no
+tracker) antes de começar a próxima. A fila da sessão lista o que *pode* ser feito, não um lote
+para paralelizar; mesmo que duas tarefas pareçam pequenas, faz uma, fecha, só então passa à outra.
+
 ## Skills e gates de processo
 
 Skills globais ficam em `~/.agents/skills`. As abaixo são **obrigatórias** neste repositório; a
