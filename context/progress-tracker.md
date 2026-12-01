@@ -71,7 +71,7 @@
 | 2.3  | Tool `fs_read`                                                          | B      | ✅     |
 | 2.4  | Tool `fs_list`                                                          | B      | ✅     |
 | 2.5  | Tool `fs_stat`                                                          | B      | ✅     |
-| 2.6  | Tool `fs_search` (recursivo, `fancy-regex`)                             | B      | ⬜     |
+| 2.6  | Tool `fs_search` (recursivo, `fancy-regex`)                             | B      | ✅     |
 | 2.7  | Tool `fs_write`                                                         | C      | ⬜     |
 | 2.8  | Tool `fs_edit` (match único obrigatório)                                | C      | ⬜     |
 | 2.9  | Tool `fs_rm`                                                            | C      | ⬜     |

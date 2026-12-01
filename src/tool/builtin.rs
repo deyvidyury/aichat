@@ -122,6 +122,7 @@ pub(crate) async fn dispatch(name: &str, args: &Value) -> Option<Result<Value>> 
         "fs_read" => Some(fs_read(args).await),
         "fs_list" => Some(fs_list(args).await),
         "fs_stat" => Some(fs_stat(args).await),
+        "fs_search" => Some(fs_search(args).await),
         _ => None,
     }
 }
@@ -247,6 +248,96 @@ fn to_unix_seconds(time: std::time::SystemTime) -> Option<i64> {
     time.duration_since(std::time::UNIX_EPOCH)
         .ok()
         .map(|d| d.as_secs() as i64)
+}
+
+const MAX_FILE_SIZE: u64 = 1 << 20;
+const MAX_MATCHES: usize = 200;
+const MAX_LINE_LEN: usize = 200;
+
+#[cfg_attr(not(test), expect(dead_code))]
+async fn fs_search(args: &Value) -> Result<Value> {
+    let path = args
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("fs_search requires a string 'path' argument"))?;
+    let pattern = args
+        .get("pattern")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("fs_search requires a string 'pattern' argument"))?;
+    let path = resolve_tool_path(path)?;
+    let re = fancy_regex::Regex::new(pattern)
+        .with_context(|| format!("Invalid regular expression '{pattern}'"))?;
+    let mut matches = tokio::task::spawn_blocking(move || {
+        let mut out = Vec::new();
+        walk(&path, &re, &mut out);
+        out
+    })
+    .await
+    .context("Filesystem search task failed")?;
+    matches.sort_by(|a, b| {
+        a["path"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(b["path"].as_str().unwrap_or(""))
+            .then_with(|| a["line_number"].as_u64().cmp(&b["line_number"].as_u64()))
+    });
+    Ok(Value::Array(matches))
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+fn walk(dir: &Path, re: &fancy_regex::Regex, out: &mut Vec<Value>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if out.len() >= MAX_MATCHES {
+            return;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            walk(&entry.path(), re, out);
+        } else if file_type.is_file() {
+            search_file(&entry.path(), re, out);
+        }
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+fn search_file(path: &Path, re: &fancy_regex::Regex, out: &mut Vec<Value>) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    if meta.len() > MAX_FILE_SIZE {
+        return;
+    }
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return;
+    };
+    for (idx, line) in content.lines().enumerate() {
+        if out.len() >= MAX_MATCHES {
+            return;
+        }
+        if !re.is_match(line).unwrap_or(false) {
+            continue;
+        }
+        out.push(json!({
+            "path": path.display().to_string(),
+            "line": truncate_line(line),
+            "line_number": idx + 1,
+        }));
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+fn truncate_line(line: &str) -> String {
+    if line.chars().count() <= MAX_LINE_LEN {
+        line.to_string()
+    } else {
+        let truncated: String = line.chars().take(MAX_LINE_LEN).collect();
+        format!("{truncated}…")
+    }
 }
 
 /// Resolves a tool path to a canonical location within the working directory or
@@ -544,6 +635,83 @@ mod tests {
     async fn fs_stat_rejects_parent_traversal() {
         let err = fs_stat(&json!({ "path": ".." })).await.unwrap_err();
         assert!(err.to_string().contains("escapes"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn dispatch_routes_fs_search_recursively() {
+        let dir = TestDir::new();
+        dir.write("a.txt", "foo bar\nbaz\nfoo qux\n");
+        fs::create_dir(dir.0.join("sub")).unwrap();
+        fs::write(dir.0.join("sub").join("b.txt"), "hello foo world\n").unwrap();
+
+        let result = dispatch(
+            "fs_search",
+            &json!({ "path": dir.0.to_string_lossy(), "pattern": "foo" }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let matches = result.as_array().unwrap();
+        assert_eq!(matches.len(), 3);
+
+        let mut got: Vec<(String, u64, String)> = matches
+            .iter()
+            .map(|m| {
+                (
+                    Path::new(m["path"].as_str().unwrap())
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                    m["line_number"].as_u64().unwrap(),
+                    m["line"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        got.sort();
+        let mut want = vec![
+            ("a.txt".to_string(), 1, "foo bar".to_string()),
+            ("a.txt".to_string(), 3, "foo qux".to_string()),
+            ("b.txt".to_string(), 1, "hello foo world".to_string()),
+        ];
+        want.sort();
+        assert_eq!(got, want);
+    }
+
+    #[tokio::test]
+    async fn fs_search_requires_path_and_pattern() {
+        let err = fs_search(&json!({ "pattern": "x" })).await.unwrap_err();
+        assert!(err.to_string().contains("path"), "got: {err}");
+        let err = fs_search(&json!({ "path": "." })).await.unwrap_err();
+        assert!(err.to_string().contains("pattern"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn fs_search_rejects_invalid_regex() {
+        let dir = TestDir::new();
+        let err = fs_search(&json!({ "path": dir.0.to_string_lossy(), "pattern": "(" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("regular expression"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn fs_search_rejects_parent_traversal() {
+        let err = fs_search(&json!({ "path": "..", "pattern": "x" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("escapes"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn fs_search_skips_non_utf8_files() {
+        let dir = TestDir::new();
+        fs::write(dir.0.join("bin.dat"), [0xFF, 0xFE, 0x00, 0x01]).unwrap();
+
+        let result = fs_search(&json!({ "path": dir.0.to_string_lossy(), "pattern": ".*" }))
+            .await
+            .unwrap();
+        assert_eq!(result, json!([]));
     }
 
     #[tokio::test]
