@@ -84,7 +84,7 @@
 | 2.16 | `Config`: `approval_mode`, `max_tool_steps`, `max_tool_output`          | A      | ✅     |
 | 2.17 | `config.example.yaml` + env + `--approval-mode`                         | A      | ✅     |
 | 2.18 | Não-TTY: `Ask` → `Deny` com mensagem                                    | B      | ✅     |
-| 2.19 | `detect_shell` Android: `$PREFIX/bin/sh`, nunca `/bin/sh`               | B      | ⬜     |
+| 2.19 | `detect_shell` Android: `$PREFIX/bin/sh`, nunca `/bin/sh`               | B      | ✅     |
 | 2.20 | `env::temp_dir()` validado no Android                                   | B      | ⬜     |
 | 2.21 | Testes: truncamento e `fs_edit` ambíguo                                 | B      | ⬜     |
 | 2.22 | `shell`/tools externas não herdam segredos do env (`DEEPSEEK_API_KEY`)   | C      | ⬜     |
