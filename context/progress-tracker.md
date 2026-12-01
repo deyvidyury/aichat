@@ -1,6 +1,6 @@
 # Progress Tracker — Harness de Agente
 
-Última atualização: 2026-12-01
+Última atualização: 2026-12-01 (M4 fechado)
 
 ## Legenda
 
@@ -105,7 +105,7 @@
 | 3.10 | Teste: `max_steps` estourado gera erro claro                            | B      | ✅     |
 | 3.11 | Teste: pipe (`IS_STDOUT_TERMINAL = false`) continua igual               | B      | ✅     |
 
-## M4 — DeepSeek + docs + Termux ⬜
+## M4 — DeepSeek + docs + Termux ✅
 
 | #   | Tarefa                                                                  | Classe | Status |
 | --- | ----------------------------------------------------------------------- | ------ | ------ |
@@ -116,7 +116,7 @@
 | 4.5 | README: DeepSeek, modos de permissão, crédito ao upstream                | A      | ✅     |
 | 4.6 | `AGENTS.md`: arquivos/chaves novos e estado das prioridades              | A      | ✅     |
 | 4.7 | Docs build Termux + `adb push` + roteiro de teste                        | A      | ✅     |
-| 4.8 | Tablet: turno completo com DeepSeek real + tool                          | E      | ⬜     |
+| 4.8 | Tablet: turno completo com DeepSeek real + tool                          | E      | ✅     |
 
 ---
 
@@ -143,7 +143,7 @@ Sessão = 3–5 tarefas. A fila é declarada e aprovada na abertura (Fluxo A), n
 | S15    | 3.7–3.11 + Fluxo C do M3 | TUI em linha + fechamento |
 | S16    | 4.1–4.4 | DeepSeek funcional |
 | S17    | 4.5–4.7 | docs e config |
-| S18    | 4.8 + Fluxo C do M4 | e2e no tablet |
+| S18    | 4.8 + Fluxo C do M4 | e2e no tablet ✅ |
 
 ---
 
