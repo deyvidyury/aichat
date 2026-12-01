@@ -112,7 +112,7 @@ Nunca alinhar colunas com padding dinâmico: quebra em terminal estreito.
 Quando `IS_STDOUT_TERMINAL == false`:
 
 - nenhuma cor, nenhum símbolo, nenhum spinner;
-- tool call vira linha `tool: <name> (<class>)`; resultado vira `tool: <name> exit <code>`;
+- status de tool (call/resultado) não é impresso: pipe = só o texto do modelo;
 - output de tool continua indo para o modelo, não para o stdout.
 
 ## Tema claro

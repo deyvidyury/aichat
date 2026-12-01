@@ -36,7 +36,7 @@ Prompt esquerdo/direito vêm dos templates `left_prompt` / `right_prompt` do `co
 - 2 espaços de recuo; seta `→`; nome da tool; args entre aspas, truncados em 120 chars;
   classe entre colchetes.
 - Cor: dimmed. Classe `Mutating`/`Shell`/`Unknown` pode ir em amarelo (ver `ui-tokens.md`).
-- Em `IS_STDOUT_TERMINAL == false`: saída em uma linha sem cor, sem recuo.
+- Em `IS_STDOUT_TERMINAL == false`: nada é impresso (status é TTY-only; pipe = só o texto do modelo).
 
 ### Resultado de tool (`src/render/mod.rs::print_tool_result` — M3)
 

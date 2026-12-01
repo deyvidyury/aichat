@@ -1,6 +1,6 @@
 use crate::{
     config::{Agent, Config, GlobalConfig},
-    render::print_tool_call,
+    render::{print_tool_call, print_tool_result},
     tool::{
         builtin::dispatch,
         classify,
@@ -19,6 +19,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    time::Instant,
 };
 
 #[cfg(windows)]
@@ -41,7 +42,9 @@ pub async fn eval_tool_calls(
     }
     let mut is_all_null = true;
     for call in calls {
+        let start = Instant::now();
         let mut result = call.eval(config, abort_signal).await?;
+        print_tool_result(&call.name, &result, start.elapsed());
         if result.is_null() {
             result = json!("DONE");
         } else {
