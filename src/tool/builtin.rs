@@ -123,6 +123,7 @@ pub(crate) async fn dispatch(name: &str, args: &Value) -> Option<Result<Value>> 
         "fs_list" => Some(fs_list(args).await),
         "fs_stat" => Some(fs_stat(args).await),
         "fs_search" => Some(fs_search(args).await),
+        "fs_write" => Some(fs_write(args).await),
         _ => None,
     }
 }
@@ -138,6 +139,25 @@ async fn fs_read(args: &Value) -> Result<Value> {
         .await
         .with_context(|| format!("Failed to read '{}'", path.display()))?;
     Ok(json!(content))
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+async fn fs_write(args: &Value) -> Result<Value> {
+    let path = args
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("fs_write requires a string 'path' argument"))?;
+    let content = args
+        .get("content")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("fs_write requires a string 'content' argument"))?;
+    let path = resolve_tool_path_for_write(path)?;
+    tokio::fs::write(&path, content.as_bytes())
+        .await
+        .with_context(|| format!("Failed to write '{}'", path.display()))?;
+    Ok(json!({
+        "bytes_written": content.len(),
+    }))
 }
 
 #[cfg_attr(not(test), expect(dead_code))]
@@ -340,6 +360,37 @@ fn truncate_line(line: &str) -> String {
     }
 }
 
+/// Returns the canonical roots that bound every tool path: the working
+/// directory and (when available) the home directory.
+#[cfg_attr(not(test), expect(dead_code))]
+fn tool_roots() -> Result<(PathBuf, Option<PathBuf>)> {
+    let cwd = std::env::current_dir()
+        .context("No current working directory")?
+        .canonicalize()
+        .context("Failed to resolve the current working directory")?;
+    let home = dirs::home_dir().and_then(|p| p.canonicalize().ok());
+    Ok((cwd, home))
+}
+
+/// Joins `raw` (after home expansion) against the working directory, rejecting
+/// `..` traversal and absolute paths that `safe_join_path` refuses.
+#[cfg_attr(not(test), expect(dead_code))]
+fn join_tool_path(raw: &str, cwd: &Path) -> Result<PathBuf> {
+    let expanded = resolve_home_dir(raw);
+    let path = Path::new(&expanded);
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        safe_join_path(cwd, path)
+            .ok_or_else(|| anyhow!("Path escapes the working directory: '{raw}'"))
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+fn within_roots(canonical: &Path, cwd: &Path, home: Option<&Path>) -> bool {
+    canonical.starts_with(cwd) || home.map(|h| canonical.starts_with(h)).unwrap_or(false)
+}
+
 /// Resolves a tool path to a canonical location within the working directory or
 /// the home directory. `..` traversal, absolute paths outside those roots and
 /// symlink escapes are all rejected.
@@ -349,28 +400,45 @@ fn resolve_tool_path(raw: &str) -> Result<PathBuf> {
     if raw.is_empty() {
         bail!("Empty path");
     }
-    let expanded = resolve_home_dir(raw);
-    let path = Path::new(&expanded);
-    let cwd = std::env::current_dir()
-        .context("No current working directory")?
-        .canonicalize()
-        .context("Failed to resolve the current working directory")?;
-    let joined = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        safe_join_path(&cwd, path)
-            .ok_or_else(|| anyhow!("Path escapes the working directory: '{raw}'"))?
-    };
+    let (cwd, home) = tool_roots()?;
+    let joined = join_tool_path(raw, &cwd)?;
     let canonical = joined
         .canonicalize()
         .with_context(|| format!("Failed to resolve path '{raw}'"))?;
-    let home = dirs::home_dir().and_then(|p| p.canonicalize().ok());
-    let allowed = canonical.starts_with(&cwd)
-        || home
-            .as_deref()
-            .map(|h| canonical.starts_with(h))
-            .unwrap_or(false);
-    if !allowed {
+    if !within_roots(&canonical, &cwd, home.as_deref()) {
+        bail!("Path '{raw}' is outside the working directory and home directory");
+    }
+    Ok(canonical)
+}
+
+/// Resolves a path for a write target, which may not exist yet. Existing paths
+/// (including symlinks) are canonicalized fully so a symlink escape is caught;
+/// a new file is resolved through its canonicalized parent directory.
+#[cfg_attr(not(test), expect(dead_code))]
+fn resolve_tool_path_for_write(raw: &str) -> Result<PathBuf> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        bail!("Empty path");
+    }
+    let (cwd, home) = tool_roots()?;
+    let joined = join_tool_path(raw, &cwd)?;
+    let canonical = if std::fs::symlink_metadata(&joined).is_ok() {
+        joined
+            .canonicalize()
+            .with_context(|| format!("Failed to resolve path '{raw}'"))?
+    } else {
+        let parent = joined
+            .parent()
+            .ok_or_else(|| anyhow!("Path '{raw}' has no parent directory"))?;
+        let file_name = joined
+            .file_name()
+            .ok_or_else(|| anyhow!("Path '{raw}' is not a file"))?;
+        parent
+            .canonicalize()
+            .with_context(|| format!("Failed to resolve parent directory of '{raw}'"))?
+            .join(file_name)
+    };
+    if !within_roots(&canonical, &cwd, home.as_deref()) {
         bail!("Path '{raw}' is outside the working directory and home directory");
     }
     Ok(canonical)
@@ -546,6 +614,81 @@ mod tests {
     async fn fs_read_requires_path() {
         let err = fs_read(&json!({})).await.unwrap_err();
         assert!(err.to_string().contains("path"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn dispatch_routes_fs_write_and_overwrites() {
+        let dir = TestDir::new();
+        let file = dir.write("data.txt", "before");
+
+        let result = dispatch(
+            "fs_write",
+            &json!({ "path": file.to_string_lossy(), "content": "after" }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result["bytes_written"], 5);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "after");
+    }
+
+    #[tokio::test]
+    async fn fs_write_creates_new_file() {
+        let dir = TestDir::new();
+        let target = dir.0.join("new.txt");
+
+        let result = fs_write(&json!({ "path": target.to_string_lossy(), "content": "hi" }))
+            .await
+            .unwrap();
+        assert_eq!(result["bytes_written"], 2);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "hi");
+    }
+
+    #[tokio::test]
+    async fn fs_write_requires_path_and_content() {
+        let err = fs_write(&json!({ "content": "x" })).await.unwrap_err();
+        assert!(err.to_string().contains("path"), "got: {err}");
+        let err = fs_write(&json!({ "path": "." })).await.unwrap_err();
+        assert!(err.to_string().contains("content"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn fs_write_rejects_parent_traversal() {
+        let err = fs_write(&json!({ "path": "../out.txt", "content": "x" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("escapes"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn fs_write_rejects_absolute_path_outside_roots() {
+        let outside = if cfg!(windows) {
+            r"C:\Windows\aichat-write-test.txt"
+        } else {
+            "/etc/aichat-write-test.txt"
+        };
+        let result = fs_write(&json!({ "path": outside, "content": "x" })).await;
+        assert!(result.is_err(), "expected rejection, got {result:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fs_write_rejects_symlink_escape() {
+        use std::os::unix::fs::symlink;
+
+        let dir = TestDir::new();
+        let outside = std::env::temp_dir().join(format!("aichat-escape-{}", Uuid::new_v4()));
+        fs::write(&outside, "keep").unwrap();
+        let link = dir.0.join("link.txt");
+        symlink(&outside, &link).unwrap();
+
+        let err = fs_write(&json!({ "path": link.to_string_lossy(), "content": "evil" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("outside"), "got: {err}");
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "keep");
+
+        let _ = fs::remove_file(&outside);
     }
 
     #[tokio::test]
