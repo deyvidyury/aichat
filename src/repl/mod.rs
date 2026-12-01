@@ -12,9 +12,7 @@ use crate::config::{
     StateFlags,
 };
 use crate::render::render_error;
-use crate::utils::{
-    abortable_run_with_spinner, create_abort_signal, dimmed_text, set_text, temp_file, AbortSignal,
-};
+use crate::utils::{abortable_run_with_spinner, dimmed_text, set_text, temp_file, AbortSignal};
 
 use anyhow::{bail, Context, Result};
 use crossterm::cursor::SetCursorStyle;
@@ -198,11 +196,10 @@ pub struct Repl {
 }
 
 impl Repl {
-    pub fn init(config: &GlobalConfig) -> Result<Self> {
+    pub fn init(config: &GlobalConfig, abort_signal: AbortSignal) -> Result<Self> {
         let editor = Self::create_editor(config)?;
 
         let prompt = ReplPrompt::new(config);
-        let abort_signal = create_abort_signal();
 
         Ok(Self {
             config: config.clone(),
@@ -871,6 +868,22 @@ pub fn split_args_text(line: &str, is_win: bool) -> (Vec<String>, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::sync::Arc;
+
+    use parking_lot::RwLock;
+
+    use crate::utils::create_abort_signal;
+
+    #[test]
+    fn repl_init_uses_passed_abort_signal() {
+        let config = Arc::new(RwLock::new(Config::default()));
+        let signal = create_abort_signal();
+        let repl = Repl::init(&config, signal.clone()).unwrap();
+        // The SIGINT handler is installed on this exact signal in main.rs; the
+        // REPL must share it so Ctrl+C during a tool also aborts the turn.
+        assert!(Arc::ptr_eq(&repl.abort_signal, &signal));
+    }
 
     #[test]
     fn test_process_command_line() {

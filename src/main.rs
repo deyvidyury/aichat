@@ -189,7 +189,7 @@ async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()>
             if !*IS_STDOUT_TERMINAL {
                 bail!("No TTY for REPL")
             }
-            start_interactive(&config).await
+            start_interactive(&config, abort_signal).await
         }
     }
 }
@@ -234,8 +234,8 @@ async fn start_directive(
     Ok(())
 }
 
-async fn start_interactive(config: &GlobalConfig) -> Result<()> {
-    let mut repl: Repl = Repl::init(config)?;
+async fn start_interactive(config: &GlobalConfig, abort_signal: AbortSignal) -> Result<()> {
+    let mut repl: Repl = Repl::init(config, abort_signal)?;
     repl.run().await
 }
 
