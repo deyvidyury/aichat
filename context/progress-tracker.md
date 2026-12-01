@@ -1,6 +1,6 @@
 # Progress Tracker — Harness de Agente
 
-Última atualização: 2026-11-30
+Última atualização: 2026-12-01
 
 ## Legenda
 
@@ -66,7 +66,7 @@
 
 | #    | Tarefa                                                                  | Classe | Status |
 | ---- | ----------------------------------------------------------------------- | ------ | ------ |
-| 2.1  | `RiskClass` + `ToolSpec` + mapa nome→classe                             | D      | ⬜     |
+| 2.1  | `RiskClass` + `ToolSpec` + mapa nome→classe                             | D      | ✅     |
 | 2.2  | `builtin.rs`: declarações JSON aparecem no `Functions`                  | B      | ⬜     |
 | 2.3  | Tool `fs_read`                                                          | B      | ⬜     |
 | 2.4  | Tool `fs_list`                                                          | B      | ⬜     |
