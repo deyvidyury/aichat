@@ -272,7 +272,9 @@ e depois de `ponytail`. `rand` e `pretty_assertions` já estão em `dev-dependen
 ## Termux / Android
 
 - Alvo: `aarch64-linux-android`, libc **bionic** (não musl).
-- Build: `pkg install rust binutils` e `cargo build --release` nativo no tablet.
+- Build: `pkg install rust rust-std-aarch64-linux-android binutils` e `cargo build --release`
+  nativo no tablet. Roteiro completo (fatos do aparelho, `adb push`, teste e gotchas) em
+  [`termux-build.md`](termux-build.md).
 - Evitar crate com build script que exija NDK não instalado.
 - `arboard` já tem `cfg(target_os = "android")` tratado no `Cargo.toml`: clipboard desabilitado.
 - Sinais: `SIGTERM`/`SIGKILL` funcionam; `killpg` existe. `libc` do Android expõe as mesmas funções.
