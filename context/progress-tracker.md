@@ -87,7 +87,7 @@
 | 2.19 | `detect_shell` Android: `$PREFIX/bin/sh`, nunca `/bin/sh`               | B      | ✅     |
 | 2.20 | `env::temp_dir()` validado no Android                                   | B      | ✅     |
 | 2.21 | Testes: truncamento e `fs_edit` ambíguo                                 | B      | ✅     |
-| 2.22 | `shell`/tools externas não herdam segredos do env (`DEEPSEEK_API_KEY`)   | C      | ⬜     |
+| 2.22 | `shell`/tools externas não herdam segredos do env (`DEEPSEEK_API_KEY`)   | C      | ✅     |
 
 ## M3 — Loop unificado + TUI em linha ⬜
 
