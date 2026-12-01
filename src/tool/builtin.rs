@@ -95,13 +95,13 @@ static DECLARATIONS: LazyLock<Vec<FunctionDeclaration>> = LazyLock::new(|| {
         ),
         decl(
             "http_fetch",
-            "Fetch a URL and return the response body as text, truncated to a maximum length.",
+            "Fetch an http(s) URL and return the response body as text, truncated to a maximum length.",
             object_param(
                 &[
-                    ("url", string_param("URL to fetch.")),
+                    ("url", string_param("URL to fetch (http or https only).")),
                     (
                         "max_length",
-                        integer_param("Maximum number of characters to return."),
+                        integer_param("Maximum number of bytes to return (default 200000)."),
                     ),
                 ],
                 &["url"],
@@ -113,6 +113,17 @@ static DECLARATIONS: LazyLock<Vec<FunctionDeclaration>> = LazyLock::new(|| {
 pub(crate) fn declarations() -> &'static [FunctionDeclaration] {
     &DECLARATIONS
 }
+
+/// Shared HTTP client for `http_fetch`, with the same 16s timeout used by the
+/// rest of the request layer.
+static HTTP_CLIENT: LazyLock<Result<reqwest::Client>> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(16))
+        .build()
+        .map_err(anyhow::Error::from)
+});
+
+const DEFAULT_HTTP_FETCH_MAX: usize = 200_000;
 
 /// Runs a built-in tool by name. Returns `None` when `name` is not a built-in,
 /// so the caller falls back to an external tool; the permission decision lives
@@ -128,6 +139,7 @@ pub(crate) async fn dispatch(name: &str, args: &Value) -> Option<Result<Value>> 
         "fs_edit" => Some(fs_edit(args).await),
         "fs_rm" => Some(fs_rm(args).await),
         "shell" => Some(shell(args).await),
+        "http_fetch" => Some(http_fetch(args).await),
         _ => None,
     }
 }
@@ -279,6 +291,55 @@ fn shell_interpreter() -> (String, String) {
         }
         ("/bin/sh".to_string(), "-c".to_string())
     }
+}
+
+/// Fetches an http(s) URL and returns the body as text, capped at
+/// `max_length` bytes (default 200000) to bound memory on the weak device.
+#[cfg_attr(not(test), expect(dead_code))]
+async fn http_fetch(args: &Value) -> Result<Value> {
+    let url = args
+        .get("url")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("http_fetch requires a string 'url' argument"))?;
+    let max_length = match args.get("max_length").and_then(Value::as_u64) {
+        Some(0) => bail!("http_fetch 'max_length' must be positive"),
+        Some(n) => n as usize,
+        None => DEFAULT_HTTP_FETCH_MAX,
+    };
+    let url = validate_http_url(url)?;
+    let url_str = url.to_string();
+    let client = match &*HTTP_CLIENT {
+        Ok(client) => client,
+        Err(err) => bail!("{err}"),
+    };
+    let mut res = client
+        .get(url.clone())
+        .send()
+        .await
+        .with_context(|| format!("Failed to fetch '{url_str}'"))?;
+    if !res.status().is_success() {
+        bail!("http_fetch got HTTP status {}", res.status());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = res.chunk().await.context("Failed to read response body")? {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() >= max_length {
+            bytes.truncate(max_length);
+            break;
+        }
+    }
+    Ok(json!(String::from_utf8_lossy(&bytes)))
+}
+
+/// Validates a URL for `http_fetch`: it must parse and use http or https.
+/// Everything else (`file://`, `ftp://`, etc.) is rejected at the boundary.
+#[cfg_attr(not(test), expect(dead_code))]
+fn validate_http_url(url: &str) -> Result<reqwest::Url> {
+    let parsed = reqwest::Url::parse(url).with_context(|| format!("Invalid URL '{url}'"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        bail!("http_fetch only supports http:// and https:// URLs");
+    }
+    Ok(parsed)
 }
 
 #[cfg_attr(not(test), expect(dead_code))]
@@ -1153,5 +1214,87 @@ mod tests {
     async fn shell_rejects_empty_command() {
         let err = shell(&json!({ "command": "   " })).await.unwrap_err();
         assert!(err.to_string().contains("non-empty"), "got: {err}");
+    }
+
+    #[test]
+    fn validate_http_url_accepts_http_and_https() {
+        assert!(validate_http_url("https://example.com/x").is_ok());
+        assert!(validate_http_url("http://example.com/x").is_ok());
+    }
+
+    #[test]
+    fn validate_http_url_rejects_non_http_schemes() {
+        for url in [
+            "file:///etc/passwd",
+            "ftp://example.com",
+            "javascript:alert(1)",
+        ] {
+            assert!(
+                validate_http_url(url).is_err(),
+                "expected rejection of {url}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_http_url_rejects_unparseable() {
+        assert!(validate_http_url("not a url").is_err());
+    }
+
+    #[tokio::test]
+    async fn http_fetch_requires_url() {
+        let err = http_fetch(&json!({})).await.unwrap_err();
+        assert!(err.to_string().contains("url"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn http_fetch_rejects_non_http_url() {
+        let err = http_fetch(&json!({ "url": "file:///etc/passwd" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("http"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn http_fetch_rejects_zero_max_length() {
+        let err = http_fetch(&json!({ "url": "https://example.com", "max_length": 0 }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("positive"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn http_fetch_reads_body_and_respects_max_length() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = "a".repeat(500);
+        let served = body.clone();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                loop {
+                    match sock.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) if buf[..n].windows(4).any(|w| w == b"\r\n\r\n") => break,
+                        Ok(_) => {}
+                    }
+                }
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    served.len(),
+                    served
+                );
+                let _ = sock.write_all(response.as_bytes()).await;
+                let _ = sock.flush().await;
+            }
+        });
+
+        let url = format!("http://{addr}/");
+        let result = http_fetch(&json!({ "url": url, "max_length": 10 }))
+            .await
+            .unwrap();
+        assert_eq!(result.as_str().unwrap(), "a".repeat(10).as_str());
     }
 }
