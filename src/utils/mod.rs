@@ -191,8 +191,31 @@ pub fn multiline_text(input: &str) -> String {
         .join("\n")
 }
 
+/// Returns `candidate` when it is an existing directory. On Android, when
+/// `TMPDIR` is unset `std::env::temp_dir()` falls back to `/tmp`, which does
+/// not exist on Termux, so prefer `$PREFIX/tmp`.
+fn pick_temp_dir(candidate: PathBuf, is_android: bool, prefix: Option<&str>) -> PathBuf {
+    if candidate.is_dir() {
+        return candidate;
+    }
+    if is_android {
+        if let Some(prefix) = prefix.filter(|v| !v.is_empty()) {
+            let prefix_tmp = PathBuf::from(prefix).join("tmp");
+            if prefix_tmp.is_dir() {
+                return prefix_tmp;
+            }
+        }
+    }
+    candidate
+}
+
 pub fn temp_file(prefix: &str, suffix: &str) -> PathBuf {
-    env::temp_dir().join(format!(
+    let dir = pick_temp_dir(
+        env::temp_dir(),
+        cfg!(target_os = "android"),
+        env::var("PREFIX").ok().as_deref(),
+    );
+    dir.join(format!(
         "{}-{}{prefix}{}{suffix}",
         env!("CARGO_CRATE_NAME").to_lowercase(),
         process::id(),
@@ -245,5 +268,34 @@ mod tests {
         );
         assert!(safe_join_path("C:\\Users\\user\\dir1", "/files/file1").is_none());
         assert!(safe_join_path("C:\\Users\\user\\dir1", "../file1").is_none());
+    }
+
+    #[test]
+    fn pick_temp_dir_keeps_existing_candidate() {
+        let candidate = env::temp_dir();
+        assert_eq!(pick_temp_dir(candidate.clone(), false, None), candidate);
+        assert_eq!(pick_temp_dir(candidate.clone(), true, None), candidate);
+    }
+
+    #[test]
+    fn pick_temp_dir_android_falls_back_to_prefix_tmp() {
+        let base = env::temp_dir().join(format!("aichat-tmp-test-{}", uuid::Uuid::new_v4()));
+        let prefix_tmp = base.join("tmp");
+        std::fs::create_dir_all(&prefix_tmp).unwrap();
+
+        let nonexistent = base.join("nonexistent-tmp");
+        assert_eq!(
+            pick_temp_dir(nonexistent.clone(), true, Some(base.to_str().unwrap())),
+            prefix_tmp
+        );
+
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn pick_temp_dir_non_android_keeps_missing_candidate() {
+        let base = env::temp_dir().join(format!("aichat-tmp-test-{}", uuid::Uuid::new_v4()));
+        let nonexistent = base.join("nonexistent-tmp");
+        assert_eq!(pick_temp_dir(nonexistent.clone(), false, None), nonexistent);
     }
 }
