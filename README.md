@@ -4,6 +4,11 @@
 [![Crates](https://img.shields.io/crates/v/aichat.svg)](https://crates.io/crates/aichat)
 [![Discord](https://img.shields.io/discord/1226737085453701222?label=Discord)](https://discord.gg/mr3ZZUB9hG)
 
+> **Fork notice:** this is a fork of [sigoden/aichat](https://github.com/sigoden/aichat) (v0.30.0),
+> reworked into an **agent harness**. It adds first-class **DeepSeek** support, a **permission gate**
+> for tool calls, and a real multi-turn agent loop. Original project and credit go to
+> [sigoden/aichat](https://github.com/sigoden/aichat).
+
 AIChat is an all-in-one LLM CLI tool featuring Shell Assistant, CMD & REPL Mode, RAG, AI Tools & Agents, and More. 
 
 ## Install
@@ -143,6 +148,68 @@ A web application to interact with supported LLMs directly from your browser.
 A web platform to compare different LLMs side-by-side.
 
 ![aichat-llm-arena](https://github.com/user-attachments/assets/edabba53-a1ef-4817-9153-38542ffbfec6)
+
+## DeepSeek (first-class)
+
+This fork treats DeepSeek as a first-class provider rather than a generic OpenAI-compatible client.
+Add a client block to `config.yaml` and point `model` at it:
+
+```yaml
+model: deepseek:deepseek-chat
+
+clients:
+  - type: deepseek
+    api_key: sk-...                        # or set the DEEPSEEK_API_KEY env var
+    # api_base: https://api.deepseek.com   # optional — this is the default
+```
+
+- **Models:** `deepseek-chat` (general) and `deepseek-reasoner` (reasoning). Model names are passed
+  through unchanged, so any model DeepSeek exposes can be referenced as `deepseek:<name>`.
+- **Endpoint:** `api_base` defaults to `https://api.deepseek.com`; override it (or set
+  `DEEPSEEK_API_BASE`) only when routing through a proxy.
+- **Embeddings/rerank:** DeepSeek does not provide these; they are no-ops in this client.
+
+## Permission Modes
+
+Tool calls — the built-in filesystem/shell/network tools and any external tool — pass through a
+permission gate before execution. Control it with `approval_mode`:
+
+| Mode   | Behavior                                                              |
+| ------ | --------------------------------------------------------------------- |
+| `ask`  | Prompt `y/a/n` on **every** tool call.                                |
+| `auto` | Prompt only on risky classes; read-only and network tools run free.   |
+| `yolo` | Never prompt — every tool runs without approval.                      |
+
+Each built-in tool has a risk class:
+
+| Class      | Tools                                        | `auto` |
+| ---------- | -------------------------------------------- | ------ |
+| `ReadOnly` | `fs_read`, `fs_list`, `fs_search`, `fs_stat` | allow  |
+| `Network`  | `http_fetch`                                 | allow  |
+| `Mutating` | `fs_write`, `fs_edit`, `fs_rm`               | prompt |
+| `Shell`    | `shell`                                      | prompt |
+| `Unknown`  | any external tool                            | prompt |
+
+At the prompt: `y` = allow once, `a` = always allow this tool for the session, `n` = deny (the model
+sees `denied by user` and can adjust, instead of the turn aborting).
+
+Configure it any of these ways (precedence: CLI flag > env var > config file):
+
+```yaml
+approval_mode: auto            # ask | auto | yolo
+max_tool_steps: 16             # max tool-call rounds per agent turn
+max_tool_output: 16000         # max chars fed back to the model (full output goes to a temp file)
+```
+
+```sh
+# or via env vars
+AICHAT_APPROVAL_MODE=auto
+# or via CLI flag
+aichat --approval-mode auto
+```
+
+On non-TTY input, `ask` degrades to deny with a message on stderr — only an explicit `yolo` runs
+tools unattended.
 
 ## Custom Themes
 
