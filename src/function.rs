@@ -18,7 +18,11 @@ const PATH_SEP: &str = ";";
 #[cfg(not(windows))]
 const PATH_SEP: &str = ":";
 
-pub fn eval_tool_calls(config: &GlobalConfig, mut calls: Vec<ToolCall>) -> Result<Vec<ToolResult>> {
+pub async fn eval_tool_calls(
+    config: &GlobalConfig,
+    mut calls: Vec<ToolCall>,
+    abort_signal: &AbortSignal,
+) -> Result<Vec<ToolResult>> {
     let mut output = vec![];
     if calls.is_empty() {
         return Ok(output);
@@ -29,7 +33,7 @@ pub fn eval_tool_calls(config: &GlobalConfig, mut calls: Vec<ToolCall>) -> Resul
     }
     let mut is_all_null = true;
     for call in calls {
-        let mut result = call.eval(config)?;
+        let mut result = call.eval(config, abort_signal).await?;
         if result.is_null() {
             result = json!("DONE");
         } else {
@@ -170,7 +174,10 @@ impl ToolCall {
         }
     }
 
-    pub fn eval(&self, config: &GlobalConfig) -> Result<Value> {
+    pub async fn eval(&self, config: &GlobalConfig, abort_signal: &AbortSignal) -> Result<Value> {
+        if abort_signal.aborted() {
+            bail!("Aborted.");
+        }
         let (call_name, cmd_name, mut cmd_args, envs) = match &config.read().agent {
             Some(agent) => self.extract_call_config_from_agent(config, agent)?,
             None => self.extract_call_config_from_config(config)?,
@@ -306,4 +313,37 @@ fn polyfill_cmd_name<T: AsRef<Path>>(cmd_name: &str, bin_dir: &[T]) -> String {
         }
     }
     cmd_name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::sync::Arc;
+
+    use parking_lot::RwLock;
+
+    fn global_config() -> GlobalConfig {
+        Arc::new(RwLock::new(Config::default()))
+    }
+
+    #[tokio::test]
+    async fn eval_tool_calls_bails_when_aborted() {
+        let config = global_config();
+        let abort = create_abort_signal();
+        abort.set_ctrlc();
+        let call = ToolCall::new("unused".to_string(), Value::Null, None);
+        let err = eval_tool_calls(&config, vec![call], &abort)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("Aborted"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn eval_tool_calls_returns_empty_for_no_calls() {
+        let config = global_config();
+        let abort = create_abort_signal();
+        let results = eval_tool_calls(&config, vec![], &abort).await.unwrap();
+        assert!(results.is_empty());
+    }
 }
