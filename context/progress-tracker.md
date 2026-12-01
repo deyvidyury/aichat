@@ -99,7 +99,7 @@
 | 3.4  | `start_directive` (main.rs) usa `agent_turn`                            | B      | ✅     |
 | 3.5  | `repl::ask` usa `agent_turn`                                            | B      | ✅     |
 | 3.6  | Preservar `before/after_chat_completion`, autoname, compressão          | B      | ✅     |
-| 3.7  | `print_tool_call` em `render/`                                          | A      | ⬜     |
+| 3.7  | `print_tool_call` em `render/`                                          | A      | ✅     |
 | 3.8  | `print_tool_result` (duração, exit, linhas, preview)                    | A      | ⬜     |
 | 3.9  | Spinner por fase (`Waiting for model` / `Running <tool>`)               | B      | ⬜     |
 | 3.10 | Teste: `max_steps` estourado gera erro claro                            | B      | ⬜     |

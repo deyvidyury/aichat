@@ -21,6 +21,19 @@ pub(crate) enum RiskClass {
     Unknown,
 }
 
+impl RiskClass {
+    /// Human-readable label shown in approval prompts and status lines.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            RiskClass::ReadOnly => "ReadOnly",
+            RiskClass::Mutating => "Mutating",
+            RiskClass::Shell => "Shell",
+            RiskClass::Network => "Network",
+            RiskClass::Unknown => "Unknown",
+        }
+    }
+}
+
 /// Static metadata for one built-in tool. This is the single registry used by
 /// both classification (`classify`) and, later, declaration and dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

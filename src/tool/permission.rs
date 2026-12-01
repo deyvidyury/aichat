@@ -86,16 +86,6 @@ fn apply_prompt_key(key: char, allowlist: &mut HashSet<String>, name: &str) -> D
     }
 }
 
-fn class_label(class: RiskClass) -> &'static str {
-    match class {
-        RiskClass::ReadOnly => "ReadOnly",
-        RiskClass::Mutating => "Mutating",
-        RiskClass::Shell => "Shell",
-        RiskClass::Network => "Network",
-        RiskClass::Unknown => "Unknown",
-    }
-}
-
 fn approval_prompt_text(name: &str, args: &str, class: RiskClass) -> String {
     let args = if args.chars().count() > MAX_PROMPT_ARGS_CHARS {
         let mut preview: String = args.chars().take(MAX_PROMPT_ARGS_CHARS).collect();
@@ -106,7 +96,7 @@ fn approval_prompt_text(name: &str, args: &str, class: RiskClass) -> String {
     };
     format!(
         "⚙ {name}: {args} [{label}]\n  y = allow once · a = always this tool (session) · n = deny ",
-        label = class_label(class)
+        label = class.label()
     )
 }
 

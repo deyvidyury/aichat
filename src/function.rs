@@ -1,5 +1,6 @@
 use crate::{
     config::{Agent, Config, GlobalConfig},
+    render::print_tool_call,
     tool::{
         builtin::dispatch,
         classify,
@@ -187,6 +188,7 @@ impl ToolCall {
         }
         let json_data = self.normalize_arguments()?;
         let class = classify(&self.name);
+        print_tool_call(&self.name, &json_data.to_string(), class);
         let decision = resolve_permission(config, &self.name, &json_data.to_string(), class)?;
         if decision == Decision::Deny {
             return Ok(json!({"error": "denied by user"}));
@@ -333,8 +335,6 @@ fn prepare_tool_run(
     cmd_args: &[String],
     mut envs: HashMap<String, String>,
 ) -> Result<(String, HashMap<String, String>, PathBuf)> {
-    let prompt = format!("Call {cmd_name} {}", cmd_args.join(" "));
-
     let mut bin_dirs: Vec<PathBuf> = vec![];
     if cmd_args.len() > 1 {
         let dir = Config::agent_functions_dir(&cmd_name).join("bin");
@@ -356,9 +356,6 @@ fn prepare_tool_run(
 
     #[cfg(windows)]
     let cmd_name = polyfill_cmd_name(&cmd_name, &bin_dirs);
-    if *IS_STDOUT_TERMINAL {
-        println!("{}", dimmed_text(&prompt));
-    }
     Ok((cmd_name, envs, temp_file))
 }
 
