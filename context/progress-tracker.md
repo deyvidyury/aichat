@@ -55,11 +55,11 @@
 | 1.5  | `kill_tree` Windows: `taskkill /PID /T /F`                              | C      | ✅     |
 | 1.6  | Guard: `Drop` remove do registro; `kill_all()`                          | C      | ✅     |
 | 1.7  | `install_sigint_handler` no `main`                                      | C      | ✅     |
-| 1.8  | Teste: filho longo morre em < ~4s (Linux, macOS, Windows)               | B      | ⬜     |
-| 1.9  | Teste: neto (`sh -c 'sleep 30 & wait'`) morre junto                     | B      | ⬜     |
-| 1.10 | `eval_tool_calls` async + `&AbortSignal`; call sites compilam           | B      | ⬜     |
-| 1.11 | `run_llm_function_abortable` usada pelo eval (tool externa abortável)   | C      | ⬜     |
-| 1.12 | Abort durante tool encerra o turno (main + repl)                        | B      | ⬜     |
+| 1.8  | Teste: filho longo morre em < ~4s (Linux, macOS, Windows)               | B      | ✅     |
+| 1.9  | Teste: neto (`sh -c 'sleep 30 & wait'`) morre junto                     | B      | ✅     |
+| 1.10 | `eval_tool_calls` async + `&AbortSignal`; call sites compilam           | B      | ✅     |
+| 1.11 | `run_llm_function_abortable` usada pelo eval (tool externa abortável)   | C      | ✅     |
+| 1.12 | Abort durante tool encerra o turno (main + repl)                        | B      | ✅     |
 | 1.13 | Tablet: Ctrl+C em tool de 60s, sem órfão                                | E      | ⬜     |
 
 ## M2 — Built-ins + permissão ⬜
@@ -173,3 +173,5 @@ Sessão = 3–5 tarefas. A fila é declarada e aprovada na abertura (Fluxo A), n
 | 2026-11-30 | `tool/` sem chamador até 1.10: `cfg_attr(not(test), expect(dead_code))`, que o gate obriga a remover ao ligar |
 | 2026-11-30 | `kill_tree` (1.4) verifica identidade do PID antes do sinal: registro guarda PID, e PID pode ser reciclado |
 | 2026-11-30 | Achado de security-review: filho herda o env inteiro, vazando `DEEPSEEK_API_KEY` para tools → tarefa 2.22 |
+| 2026-11-30 | Testes de 1.8/1.9 caíram inline nos commits de classe C (1.4–1.7); `run_child`/`kill_tree` já cobertos |
+| 2026-11-30 | 1.12 achou bug real: `Repl::init` criava `AbortSignal` próprio, desconectado do handler de SIGINT do `main` — Ctrl+C durante tool matava o filho mas virava "Tool call exit", não "Aborted." |
