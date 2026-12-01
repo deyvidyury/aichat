@@ -1,6 +1,7 @@
 use crate::{
     client::{call_chat_completions, call_chat_completions_streaming},
     config::{GlobalConfig, Input},
+    function::ToolResult,
     utils::AbortSignal,
 };
 
@@ -48,11 +49,10 @@ pub async fn agent_turn(
             .after_chat_completion(&input, &output, &tool_results)?;
         ensure_not_aborted(&abort_signal)?;
 
-        if tool_results.is_empty() {
+        let Some(next) = advance_step(step, max_steps, &tool_results)? else {
             return Ok(());
-        }
-        step += 1;
-        ensure_within_step_limit(step, max_steps)?;
+        };
+        step = next;
         input = input.merge_tool_results(output, tool_results);
     }
 }
@@ -71,6 +71,21 @@ fn ensure_within_step_limit(step: usize, max_steps: usize) -> Result<()> {
     Ok(())
 }
 
+/// Advances the turn one step. `None` ends the turn (no tool results); a step
+/// past `max_steps` is reported as a clear error.
+fn advance_step(
+    step: usize,
+    max_steps: usize,
+    tool_results: &[ToolResult],
+) -> Result<Option<usize>> {
+    if tool_results.is_empty() {
+        return Ok(None);
+    }
+    let next = step + 1;
+    ensure_within_step_limit(next, max_steps)?;
+    Ok(Some(next))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,12 +93,21 @@ mod tests {
     use std::sync::Arc;
 
     use parking_lot::RwLock;
+    use serde_json::json;
 
     use crate::config::Config;
+    use crate::function::ToolCall;
     use crate::utils::create_abort_signal;
 
     fn global_config() -> GlobalConfig {
         Arc::new(RwLock::new(Config::default()))
+    }
+
+    fn tool_result() -> ToolResult {
+        ToolResult::new(
+            ToolCall::new("shell".to_string(), json!({"command": "echo hi"}), None),
+            json!({"exit_code": 0, "stdout": "hi", "stderr": ""}),
+        )
     }
 
     #[tokio::test]
@@ -113,9 +137,32 @@ mod tests {
     #[test]
     fn step_limit_errors_beyond_max_steps() {
         let err = ensure_within_step_limit(17, 16).unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("tool steps"), "got: {msg}");
-        assert!(msg.contains("16"), "got: {msg}");
+        assert_eq!(
+            err.to_string(),
+            "Maximum number of tool steps reached (16)."
+        );
+    }
+
+    #[test]
+    fn advance_step_ends_when_no_tool_results() {
+        assert_eq!(advance_step(3, 16, &[]).unwrap(), None);
+    }
+
+    #[test]
+    fn advance_step_increments_within_limit() {
+        let results = [tool_result()];
+        assert_eq!(advance_step(0, 16, &results).unwrap(), Some(1));
+        assert_eq!(advance_step(15, 16, &results).unwrap(), Some(16));
+    }
+
+    #[test]
+    fn advance_step_errors_beyond_limit() {
+        let results = [tool_result()];
+        let err = advance_step(16, 16, &results).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Maximum number of tool steps reached (16)."
+        );
     }
 
     #[test]

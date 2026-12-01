@@ -102,7 +102,7 @@
 | 3.7  | `print_tool_call` em `render/`                                          | A      | ✅     |
 | 3.8  | `print_tool_result` (duração, exit, linhas, preview)                    | A      | ✅     |
 | 3.9  | Spinner por fase (`Waiting for model` / `Running <tool>`)               | B      | ✅     |
-| 3.10 | Teste: `max_steps` estourado gera erro claro                            | B      | ⬜     |
+| 3.10 | Teste: `max_steps` estourado gera erro claro                            | B      | ✅     |
 | 3.11 | Teste: pipe (`IS_STDOUT_TERMINAL = false`) continua igual               | B      | ⬜     |
 
 ## M4 — DeepSeek + docs + Termux ⬜
