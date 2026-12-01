@@ -521,4 +521,28 @@ mod tests {
         assert_eq!(read_tool_output(&path).unwrap(), None, "empty file");
         fs::remove_file(&path).ok();
     }
+
+    #[test]
+    fn truncate_value_keeps_structured_value_when_small() {
+        let value = json!({"exit_code": 0, "stdout": "ok"});
+        assert_eq!(truncate_value(value.clone(), 1000).unwrap(), value);
+    }
+
+    #[test]
+    fn truncate_value_returns_truncated_string_when_large() {
+        let value = json!("x".repeat(5000));
+        let full = value.to_string();
+        let result = truncate_value(value, 100).unwrap();
+        let text = result.as_str().expect("truncated value is a string");
+        assert!(text.contains("truncated"), "got: {text}");
+        let path = text
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix("[full output saved to ")
+                    .and_then(|line| line.strip_suffix(']'))
+            })
+            .expect("missing full-output citation");
+        assert_eq!(fs::read_to_string(path).unwrap(), full);
+        fs::remove_file(path).unwrap();
+    }
 }
