@@ -1,6 +1,11 @@
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use anyhow::{anyhow, bail, Context, Result};
+use serde_json::{json, Value};
+
 use crate::function::{FunctionDeclaration, JsonSchema};
+use crate::utils::{resolve_home_dir, safe_join_path};
 
 /// Static JSON declarations of the built-in tools. These are exposed to the
 /// model only in agent mode (see `Config::select_functions`); the executors
@@ -108,6 +113,66 @@ pub(crate) fn declarations() -> &'static [FunctionDeclaration] {
     &DECLARATIONS
 }
 
+/// Runs a built-in tool by name. Returns `None` when `name` is not a built-in,
+/// so the caller falls back to an external tool; the permission decision lives
+/// in `tool::permission` and is applied by the caller before dispatching.
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) async fn dispatch(name: &str, args: &Value) -> Option<Result<Value>> {
+    match name {
+        "fs_read" => Some(fs_read(args).await),
+        _ => None,
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+async fn fs_read(args: &Value) -> Result<Value> {
+    let path = args
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("fs_read requires a string 'path' argument"))?;
+    let path = resolve_tool_path(path)?;
+    let content = tokio::fs::read_to_string(&path)
+        .await
+        .with_context(|| format!("Failed to read '{}'", path.display()))?;
+    Ok(json!(content))
+}
+
+/// Resolves a tool path to a canonical location within the working directory or
+/// the home directory. `..` traversal, absolute paths outside those roots and
+/// symlink escapes are all rejected.
+#[cfg_attr(not(test), expect(dead_code))]
+fn resolve_tool_path(raw: &str) -> Result<PathBuf> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        bail!("Empty path");
+    }
+    let expanded = resolve_home_dir(raw);
+    let path = Path::new(&expanded);
+    let cwd = std::env::current_dir()
+        .context("No current working directory")?
+        .canonicalize()
+        .context("Failed to resolve the current working directory")?;
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        safe_join_path(&cwd, path)
+            .ok_or_else(|| anyhow!("Path escapes the working directory: '{raw}'"))?
+    };
+    let canonical = joined
+        .canonicalize()
+        .with_context(|| format!("Failed to resolve path '{raw}'"))?;
+    let home = dirs::home_dir().and_then(|p| p.canonicalize().ok());
+    let allowed = canonical.starts_with(&cwd)
+        || home
+            .as_deref()
+            .map(|h| canonical.starts_with(h))
+            .unwrap_or(false);
+    if !allowed {
+        bail!("Path '{raw}' is outside the working directory and home directory");
+    }
+    Ok(canonical)
+}
+
 fn decl(name: &str, description: &str, parameters: JsonSchema) -> FunctionDeclaration {
     FunctionDeclaration {
         name: name.to_string(),
@@ -158,7 +223,38 @@ fn scalar(type_value: &str, description: &str) -> JsonSchema {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use serde_json::json;
+    use uuid::Uuid;
+
     use super::*;
+
+    /// A unique directory under the working directory, so `resolve_tool_path`
+    /// accepts it; removed on drop.
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new() -> Self {
+            let dir = std::env::current_dir()
+                .unwrap()
+                .join(format!(".aichat-fs-test-{}", Uuid::new_v4()));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn write(&self, name: &str, content: &str) -> PathBuf {
+            let path = self.0.join(name);
+            fs::write(&path, content).unwrap();
+            path
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn declarations_cover_all_builtins() {
@@ -198,5 +294,59 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn dispatch_routes_fs_read_and_returns_content() {
+        let dir = TestDir::new();
+        let file = dir.write("hello.txt", "hello world");
+
+        let result = dispatch("fs_read", &json!({ "path": file.to_string_lossy() }))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result, json!("hello world"));
+    }
+
+    #[tokio::test]
+    async fn fs_read_resolves_relative_path() {
+        let dir = TestDir::new();
+        let file = dir.write("note.txt", "relative ok");
+        let rel = file.strip_prefix(std::env::current_dir().unwrap()).unwrap();
+
+        let result = fs_read(&json!({ "path": rel.to_string_lossy() }))
+            .await
+            .unwrap();
+        assert_eq!(result, json!("relative ok"));
+    }
+
+    #[tokio::test]
+    async fn fs_read_rejects_parent_traversal() {
+        let err = fs_read(&json!({ "path": "../outside.txt" }))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("escapes"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn fs_read_rejects_absolute_path_outside_roots() {
+        let outside = if cfg!(windows) {
+            r"C:\Windows\win.ini"
+        } else {
+            "/etc/hostname"
+        };
+        let result = fs_read(&json!({ "path": outside })).await;
+        assert!(result.is_err(), "expected rejection, got {result:?}");
+    }
+
+    #[tokio::test]
+    async fn fs_read_requires_path() {
+        let err = fs_read(&json!({})).await.unwrap_err();
+        assert!(err.to_string().contains("path"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn dispatch_returns_none_for_unknown_tool() {
+        assert!(dispatch("not_a_builtin", &json!({})).await.is_none());
     }
 }
