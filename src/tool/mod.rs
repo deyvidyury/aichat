@@ -32,6 +32,12 @@ impl RiskClass {
             RiskClass::Unknown => "Unknown",
         }
     }
+
+    /// Whether executing a tool of this class spawns a child process that may
+    /// write to the terminal (so a spinner must not be drawn while it runs).
+    pub(crate) fn spawns_child(self) -> bool {
+        matches!(self, RiskClass::Shell | RiskClass::Unknown)
+    }
 }
 
 /// Static metadata for one built-in tool. This is the single registry used by
@@ -148,6 +154,15 @@ mod tests {
     #[test]
     fn classify_unknown_is_unknown() {
         assert_eq!(classify("my_external_tool"), RiskClass::Unknown);
+    }
+
+    #[test]
+    fn spawns_child_only_for_shell_and_unknown() {
+        assert!(!RiskClass::ReadOnly.spawns_child());
+        assert!(!RiskClass::Mutating.spawns_child());
+        assert!(RiskClass::Shell.spawns_child());
+        assert!(!RiskClass::Network.spawns_child());
+        assert!(RiskClass::Unknown.spawns_child());
     }
 
     #[test]

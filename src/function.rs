@@ -197,11 +197,20 @@ impl ToolCall {
             return Ok(json!({"error": "denied by user"}));
         }
 
-        if let Some(result) = dispatch(&self.name, &json_data).await {
-            return truncate_value(result?, config.read().max_tool_output);
+        let spinner = if *IS_STDOUT_TERMINAL && !class.spawns_child() {
+            Some(spawn_spinner(&format!("Running {}", self.name)))
+        } else {
+            None
+        };
+        let result = match dispatch(&self.name, &json_data).await {
+            Some(Ok(result)) => truncate_value(result, config.read().max_tool_output),
+            Some(Err(err)) => Err(err),
+            None => self.eval_external(config, abort_signal, json_data).await,
+        };
+        if let Some(spinner) = spinner {
+            spinner.stop();
         }
-
-        self.eval_external(config, abort_signal, json_data).await
+        result
     }
 
     fn normalize_arguments(&self) -> Result<Value> {
