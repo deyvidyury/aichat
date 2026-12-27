@@ -47,8 +47,10 @@ linha e DeepSeek como provider de primeira classe. Tudo aditivo, para permitir r
   interrupção.
 - Tool calls continuam **sequenciais** (sem paralelismo), como hoje.
 - Em ambiente não-TTY, `Ask` degrada para `Deny`; só `yolo` explícito executa.
-- Built-ins são registradas apenas em **modo agente**; function calling de roles/`use_tools`
-  continua igual.
+- Built-ins são registradas sempre que `function_calling` está on — tanto em modo agente quanto
+  no chat normal (`select_functions`), exceto para roles internos (`%shell%`, `%code%`, etc. que
+  precisam de saída em texto puro). `use_tools`/`functions.json` continuam iguais. (Decisão
+  atualizada em 2026-12-27, commit `d959ef6`; antes era só em modo agente.)
 - Saída de tool é truncada em `max_tool_output` (cabeça + cauda); o output completo vai para
   arquivo temporário citado no resultado.
 - CI exige `cargo test --all`, `cargo clippy --all --all-targets -- -D warnings` e
