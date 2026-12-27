@@ -1,9 +1,11 @@
 mod buffer;
 mod completion;
 mod history;
+mod layout;
 
 pub(crate) use self::completion::{Completer, Completion, Menu};
 pub(crate) use self::history::History;
+pub(crate) use self::layout::{char_width, frame};
 
 use self::buffer::{
     next_char_boundary, next_word_start, prev_char_boundary, word_end_after, Buffer,

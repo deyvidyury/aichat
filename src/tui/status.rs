@@ -18,7 +18,6 @@ const ELLIPSIS: char = '…';
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScreenMode {
     Inline,
-    #[cfg_attr(not(test), expect(dead_code))]
     Fullscreen,
 }
 

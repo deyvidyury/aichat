@@ -20,7 +20,6 @@ pub(crate) fn capturing() -> bool {
 
 /// Sends everything written through `out!`, `outln!` and `errln!` to the
 /// transcript instead of the terminal.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn begin_capture() {
     if let Ok(mut state) = STATE.lock() {
         state.capture = true;
@@ -29,7 +28,6 @@ pub(crate) fn begin_capture() {
     redraw().notify_one();
 }
 
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn end_capture() {
     if let Ok(mut state) = STATE.lock() {
         state.capture = false;
@@ -38,7 +36,6 @@ pub(crate) fn end_capture() {
 }
 
 /// Everything captured so far and the active spinner line, if any.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn snapshot() -> (String, Option<String>) {
     STATE
         .lock()

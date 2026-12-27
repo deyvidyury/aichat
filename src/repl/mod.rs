@@ -1,8 +1,10 @@
 mod completer;
+mod fullscreen;
 mod line;
 
 use self::completer::ReplCompleter;
-use self::line::read_line;
+use self::fullscreen::FullscreenExit;
+use self::line::{read_line, LineOutcome};
 
 use crate::agent::agent_turn;
 use crate::config::{
@@ -11,6 +13,7 @@ use crate::config::{
 };
 use crate::render::render_error;
 use crate::tui::editor::{Editor, EditorEvent, History, KeybindingMode};
+use crate::tui::fullscreen::TuiState;
 use crate::tui::sink::{out, outln};
 use crate::tui::status::{current_cwd, print_status_line, ScreenMode, StatusInfo};
 use crate::utils::{abortable_run_with_spinner, dimmed_text, set_text, AbortSignal};
@@ -184,6 +187,7 @@ pub struct Repl {
     editor: Editor,
     completer: ReplCompleter,
     abort_signal: AbortSignal,
+    tui: TuiState,
 }
 
 impl Repl {
@@ -195,6 +199,7 @@ impl Repl {
             editor: Editor::with_history(mode, history),
             completer: ReplCompleter::new(config),
             abort_signal,
+            tui: TuiState::default(),
         })
     }
 
@@ -215,28 +220,42 @@ Type ".help" for additional help.
             if self.abort_signal.aborted_ctrld() {
                 break;
             }
-            print_status_line(&status_info(&self.config));
-            match read_line(&mut self.editor, &mut self.completer, &self.config)? {
-                EditorEvent::Submit(line) => {
-                    self.abort_signal.reset();
-                    match run_repl_command(&self.config, self.abort_signal.clone(), &line).await {
-                        Ok(exit) => {
-                            if exit {
-                                break;
+            match self.tui.screen {
+                ScreenMode::Inline => {
+                    print_status_line(&status_info(&self.config, ScreenMode::Inline));
+                    match read_line(&mut self.editor, &mut self.completer, &self.config)? {
+                        LineOutcome::Fullscreen => self.tui.screen = ScreenMode::Fullscreen,
+                        LineOutcome::Event(EditorEvent::Submit(line)) => {
+                            self.abort_signal.reset();
+                            match run_repl_command(&self.config, self.abort_signal.clone(), &line)
+                                .await
+                            {
+                                Ok(exit) => {
+                                    if exit {
+                                        break;
+                                    }
+                                }
+                                Err(err) => {
+                                    render_error(err);
+                                    outln!()
+                                }
                             }
                         }
-                        Err(err) => {
-                            render_error(err);
-                            outln!()
+                        LineOutcome::Event(EditorEvent::Interrupt) => self.abort_signal.set_ctrlc(),
+                        LineOutcome::Event(EditorEvent::Exit) => {
+                            self.abort_signal.set_ctrld();
+                            break;
                         }
+                        LineOutcome::Event(EditorEvent::Continue) => {}
                     }
                 }
-                EditorEvent::Interrupt => self.abort_signal.set_ctrlc(),
-                EditorEvent::Exit => {
-                    self.abort_signal.set_ctrld();
-                    break;
-                }
-                EditorEvent::Continue => {}
+                ScreenMode::Fullscreen => match self.run_fullscreen().await? {
+                    FullscreenExit::Inline => self.tui.screen = ScreenMode::Inline,
+                    FullscreenExit::Exit => {
+                        self.abort_signal.set_ctrld();
+                        break;
+                    }
+                },
             }
         }
         self.config.write().exit_session()?;
@@ -244,7 +263,7 @@ Type ".help" for additional help.
     }
 }
 
-fn status_info(config: &GlobalConfig) -> StatusInfo {
+fn status_info(config: &GlobalConfig, screen: ScreenMode) -> StatusInfo {
     let guard = config.read();
     let role = guard
         .agent
@@ -256,7 +275,7 @@ fn status_info(config: &GlobalConfig) -> StatusInfo {
         mode: guard.approval_mode,
         cwd: current_cwd(),
         role,
-        screen: ScreenMode::Inline,
+        screen,
     }
 }
 
