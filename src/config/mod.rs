@@ -1731,7 +1731,12 @@ impl Config {
                         .filter(|v| !tool_names.contains(&v.name)),
                 );
                 functions = agent_functions;
-                // Built-ins are exposed to the model only in agent mode.
+            }
+
+            // Built-ins are exposed whenever function calling is on. Internal
+            // roles must keep plain-text output, so they only get them in an
+            // agent.
+            if self.agent.is_some() || !is_internal_role(role.name()) {
                 functions.extend(crate::tool::declarations().iter().cloned());
             }
         };
@@ -2779,5 +2784,60 @@ where
     match value {
         Some(value) => value.to_string(),
         None => "null".to_string(),
+    }
+}
+
+fn is_internal_role(name: &str) -> bool {
+    matches!(
+        name,
+        SHELL_ROLE | EXPLAIN_SHELL_ROLE | CODE_ROLE | CREATE_TITLE_ROLE | "%create-prompt%"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn declared_names(role: &Role) -> Vec<String> {
+        Config::default()
+            .select_functions(role)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|v| v.name)
+            .collect()
+    }
+
+    #[test]
+    fn select_functions_exposes_builtins_outside_agent_mode() {
+        let names = declared_names(&Role::default());
+        assert!(names.contains(&"fs_read".to_string()), "got: {names:?}");
+        assert!(names.contains(&"fs_list".to_string()), "got: {names:?}");
+    }
+
+    #[test]
+    fn select_functions_skips_builtins_for_internal_roles() {
+        for name in [
+            SHELL_ROLE,
+            EXPLAIN_SHELL_ROLE,
+            CODE_ROLE,
+            CREATE_TITLE_ROLE,
+            "%create-prompt%",
+        ] {
+            let names = declared_names(&Role::new(name, "prompt"));
+            assert!(names.is_empty(), "{name} got: {names:?}");
+        }
+    }
+
+    #[test]
+    fn select_functions_keeps_builtins_for_tools_role() {
+        let names = declared_names(&Role::new("%functions%", "prompt"));
+        assert!(names.contains(&"fs_read".to_string()), "got: {names:?}");
+    }
+
+    #[test]
+    fn select_functions_respects_function_calling_off() {
+        let mut config = Config::default();
+        config.function_calling = false;
+        assert!(config.select_functions(&Role::default()).is_none());
     }
 }
