@@ -105,9 +105,11 @@ unsafe { libc::killpg(pid as i32, libc::SIGKILL); }
 
 ---
 
-## `crossterm` 0.28 — terminal
+## `crossterm` 0.29 — terminal
 
-Já em uso em `utils/abort_signal.rs`, `render/stream.rs`, `utils/spinner.rs`.
+Em uso em `utils/abort_signal.rs`, `render/stream.rs`, `utils/spinner.rs`, `repl/line.rs`
+(editor inline), `repl/fullscreen.rs` (loop da tela cheia, feature `event-stream`) e `tui/sink.rs`
+(bloco live). `ratatui` 0.30 usa o crossterm 0.29 como backend.
 
 ### Leitura de tecla única
 
@@ -126,28 +128,31 @@ Usado por `poll_abort_signal` e `read_single_key`. É o mecanismo do prompt de a
 ### Raw mode
 
 ```rust
-terminal::enable_raw_mode()?;   // só durante o stream de markdown
-terminal::disable_raw_mode()?;  // antes de executar tool
+terminal::enable_raw_mode()?;   // editor inline, tela cheia e stream de markdown
+terminal::disable_raw_mode()?;  // antes de executar tool / aprovação
 ```
 
 - **Regra dura**: raw mode desligado enquanto houver `Command` rodando, senão Ctrl+C não vira SIGINT.
-- Em erro, sempre `disable_raw_mode()` antes de propagar (o `markdown_stream` já faz isso).
+- Todo `enable_raw_mode` tem guard (`Drop`) que restaura raw, bracketed paste e cursor, inclusive
+  em erro (`repl/line.rs::RawMode`, `tui/fullscreen.rs::TerminalSession`,
+  `render/stream.rs::markdown_stream`).
 - Não usar `enable_raw_mode` no prompt de aprovação.
 
 ### Cursor/scroll
 
 `queue!(writer, cursor::MoveTo(0, row), terminal::Clear(...))` é usado pelo render incremental.
-Não inventar nova lógica de scroll fora de `render/stream.rs`.
+Movimento de cursor fora de `render/stream.rs` só nos donos listados em `ui-rules.md` §
+"Movimento e animação" (editor, bloco live inline, tela cheia). O `KeyAction` da tela cheia ignora
+Ctrl+T/Ctrl+O enquanto um turno roda; só Esc/Ctrl+C abortam.
 
 ---
 
-## `reedline` 0.40 — editor de linha
+## `reedline` 0.40 — removido no M5
 
-- `Reedline::read_line(&prompt)` devolve `Signal::Success(line) | CtrlC | CtrlD`.
-- Ctrl+C no prompt devolve `Signal::CtrlC` (não mata processo) e marca `abort_signal.set_ctrlc()`.
-- Ctrl+D: `set_ctrld()` e sai do REPL.
-- Não instalar outro handler de SIGINT que troque o comportamento do reedline.
-- Prompt esquerdo/direito são templates do YAML (`left_prompt`, `right_prompt`) — não hardcode.
+`reedline` saiu do `Cargo.toml`/`Cargo.lock` na tarefa 5.6. O editor de linha é próprio
+(`src/tui/editor/` + `src/repl/line.rs`): buffer, vi/emacs (`keybindings`), histórico em
+`~/.config/aichat/history.txt` (0600), completion e bracketed paste. O prompt esquerdo/direito
+continua vindo dos templates do YAML (`left_prompt`, `right_prompt`).
 
 ---
 

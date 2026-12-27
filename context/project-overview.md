@@ -51,7 +51,8 @@ não musl), hardware fraco.
   Vertex AI, Azure OpenAI.
 - Streaming SSE (`reqwest` + `reqwest-eventsource`) e parser de JSON stream.
 - Renderização de markdown em streaming (`syntect` + `textwrap`).
-- REPL (`reedline`), sessões, roles, macros, RAG (hnsw + bm25), servidor HTTP opcional.
+- REPL (o editor padrão `reedline` foi substituído no M5 pelo editor próprio sobre `crossterm`),
+  sessões, roles, macros, RAG (hnsw + bm25), servidor HTTP opcional.
 - Tool calling **externo** no padrão [llm-functions](https://github.com/sigoden/llm-functions):
   `functions.json` + executável + `LLM_OUTPUT`.
 
@@ -62,6 +63,9 @@ não musl), hardware fraco.
 - `src/tool/permission.rs` — classificador de risco + gate de aprovação.
 - `src/agent.rs` — turno de agente único, com `max_steps`.
 - `src/client/deepseek.rs` — alias de provider DeepSeek.
+- `src/tui/` — UI híbrida (spec 0001): blocos de tool, spinner com fase/tempo, linha de status,
+  shell ao vivo, painel de todos (`todo_write`), boas vindas, editor próprio e tela cheia opcional
+  com `ratatui` 0.30 (Ctrl+T). Inline é o padrão.
 - Chaves de config: `approval_mode`, `max_tool_steps`, `max_tool_output`.
 - Status de tool na saída do terminal.
 
@@ -69,7 +73,7 @@ não musl), hardware fraco.
 
 - Sandbox real (Docker/namespaces) — no Android não existe; aprovação é o único controle.
 - Reescrever em C/Go/Rust alternativo — o fork em Rust é decisão fechada.
-- UI de tela cheia (`ratatui`) — risco alto em Termux, divergência grande do upstream.
+- Tela cheia como modo padrão: a tela cheia opcional (Ctrl+T) já existe; o padrão continue inline.
 - Provider/protocolo novo que não seja OpenAI-compatible.
 - Interface gráfica, servidor multiusuário, contas de usuário — isto é uma ferramenta de terminal.
 - Substituir o sistema de `functions/` do upstream.

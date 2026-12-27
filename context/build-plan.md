@@ -33,7 +33,8 @@ linha e DeepSeek como provider de primeira classe. Tudo aditivo, para permitir r
 - **Loop unificado** em `agent_turn()` com `max_steps = 16` e abort entre steps; a recursão
   duplicada (`main.rs::start_directive` e `repl::ask`) sai.
 - **TUI em linha** (status de call/resultado + spinner por fase), sem `ratatui` e sem painel com
-  scroll region.
+  scroll region. *(Superada no M5 pela spec 0001: inline continua o padrão, tela cheia opcional
+  com `ratatui` 0.30 via Ctrl+T; ver `docs/specs/0001-hybrid-terminal-ui/index.md`.)*
 - **DeepSeek first-class**: `type: deepseek` com client próprio (`src/client/deepseek.rs`),
   preset de `api_base` (`https://api.deepseek.com`) e `DEEPSEEK_API_KEY`, reaproveitando o wire
   format de `openai.rs`. `openai-compatible` continua para os demais provedores.

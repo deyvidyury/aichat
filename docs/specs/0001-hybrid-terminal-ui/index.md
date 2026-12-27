@@ -1,7 +1,7 @@
 # 0001. TUI híbrida no estilo Claude Code, inline por padrão e tela cheia opcional
 
 **Date**: 2026-12-27
-**Status**: Proposed
+**Status**: Accepted (implementado em M5, 2026-12-27)
 
 ## Summary
 
@@ -198,7 +198,7 @@ Abordagem: o projeto não registra nome de abordagem em `AGENTS.md`; `context/wo
 
 - [ ] Frentes separadas do objetivo maior, cada uma com spec próprio: comandos e fluxo de sessão (slash commands, init, memory, compact); pacote de tools e modo tutor; identidade e mascote.
 - [ ] Mascote corvo provisório; confirmar na frente de identidade.
-- [ ] Confirmar na tarefa 7 que ratatui 0.30 com crossterm 0.29 compila no Termux `aarch64-linux-android`; se não, cair para ratatui 0.29.
+- [x] Confirmar na tarefa 7 que ratatui 0.30 com crossterm 0.29 compila no Termux `aarch64-linux-android`; se não, cair para ratatui 0.29. (Confirmado em 5.15: ratatui 0.30.2 compilou no tablet, sem fallback.)
 - [ ] Se o editor próprio crescer demais, reavaliar uma crate de input do ecossistema ratatui.
 - [ ] Medir startup e tamanho do binário no tablet depois da migração, se fizer sentido.
 - [ ] `ponytail` em modo ultra nas tarefas que tocam editor, tela cheia, `exec.rs` e dependências (5, 6, 7, 10).
