@@ -104,6 +104,33 @@ const LIVE_FLUSH: Duration = Duration::from_millis(50);
 /// child printing without newlines cannot buffer unbounded text for display.
 const MAX_LIVE_LINE: usize = 1024;
 
+/// Owns the reader and live-pump tasks. If the capture future is dropped
+/// (abort), the tasks are aborted and the live block is erased; the child
+/// itself is killed by `kill_on_drop` when its handle drops.
+struct ReaderTasks {
+    pump: Option<tokio::task::JoinHandle<()>>,
+    stdout: Option<tokio::task::JoinHandle<Vec<u8>>>,
+    stderr: Option<tokio::task::JoinHandle<Vec<u8>>>,
+}
+
+impl Drop for ReaderTasks {
+    fn drop(&mut self) {
+        let unfinished = self.pump.is_some() || self.stdout.is_some() || self.stderr.is_some();
+        if let Some(task) = self.pump.take() {
+            task.abort();
+        }
+        if let Some(task) = self.stdout.take() {
+            task.abort();
+        }
+        if let Some(task) = self.stderr.take() {
+            task.abort();
+        }
+        if unfinished {
+            sink::clear_live();
+        }
+    }
+}
+
 /// Runs a child to completion, capturing its stdout and stderr, with the same
 /// abort guarantees as `run_child`. The last lines of output are streamed to
 /// the live block while the child runs; the full bytes stay in `ChildOutput`.
@@ -133,10 +160,23 @@ pub(crate) async fn run_child_capture<T: AsRef<OsStr>>(
             None => Vec::new(),
         }
     });
+    let mut tasks = ReaderTasks {
+        pump: Some(pump),
+        stdout: Some(stdout_task),
+        stderr: Some(stderr_task),
+    };
     let status = child.wait().await?;
-    let stdout = stdout_task.await.unwrap_or_default();
-    let stderr = stderr_task.await.unwrap_or_default();
-    let _ = pump.await;
+    let stdout = match tasks.stdout.take() {
+        Some(task) => task.await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let stderr = match tasks.stderr.take() {
+        Some(task) => task.await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+    if let Some(pump) = tasks.pump.take() {
+        let _ = pump.await;
+    }
     Ok(ChildOutput {
         status,
         stdout,
@@ -474,6 +514,38 @@ mod tests {
                 "lines within the flush window must batch into one repaint"
             );
             assert!(sink::live_lines().is_empty());
+            sink::end_capture();
+        });
+    }
+
+    #[test]
+    fn aborting_run_child_capture_clears_the_live_block() {
+        let _serial = SPAWN_LOCK.lock();
+        let _sink = sink::tests_support::TEST_LOCK.blocking_lock();
+        block_on(async {
+            sink::begin_capture();
+            let script = if cfg!(windows) {
+                "echo one & ping -n 8 127.0.0.1 > nul"
+            } else {
+                "echo one; sleep 5"
+            };
+            let (cmd, args) = run_script(script);
+            let running = tokio::spawn(async move { run_child_capture(cmd, &args, None).await });
+
+            let shown = poll_until(Duration::from_secs(5), || {
+                sink::live_lines().iter().any(|line| line.trim() == "one")
+            })
+            .await;
+            assert!(shown, "live line never arrived: {:?}", sink::live_lines());
+
+            running.abort();
+            let aborted = running.await;
+            assert!(aborted.is_err(), "the capture task must be cancelled");
+            assert!(
+                sink::live_lines().is_empty(),
+                "abort must clear the live block: {:?}",
+                sink::live_lines()
+            );
             sink::end_capture();
         });
     }
