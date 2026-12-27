@@ -1,5 +1,7 @@
 use super::{poll_abort_signal, wait_abort_signal, AbortSignal, IS_STDOUT_TERMINAL};
 
+use crate::tui::sink;
+
 use anyhow::{bail, Result};
 use crossterm::{cursor, queue, style, terminal};
 use std::{
@@ -44,6 +46,11 @@ impl SpinnerInner {
             .map(|started| started.elapsed())
             .unwrap_or_default();
         let line = format_spinner_line(self.index, &self.message, elapsed);
+        if sink::capturing() {
+            self.index += 1;
+            sink::set_spinner(Some(line));
+            return Ok(());
+        }
         let mut writer = stdout();
         queue!(
             writer,
@@ -72,6 +79,10 @@ impl SpinnerInner {
         }
         self.message.clear();
         self.started = None;
+        if sink::capturing() {
+            sink::set_spinner(None);
+            return Ok(());
+        }
         let mut writer = stdout();
         queue!(
             writer,

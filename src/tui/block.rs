@@ -1,4 +1,5 @@
 use crate::tool::RiskClass;
+use crate::tui::sink::outln;
 use crate::utils::{color_text, dimmed_text, warning_text, IS_STDOUT_TERMINAL};
 
 use nu_ansi_term::Color;
@@ -49,7 +50,7 @@ fn tool_call_line(name: &str, args: &str, class: RiskClass, tty: bool) -> Option
 /// Prints the status line for a tool call before it runs (TTY only).
 pub(crate) fn print_tool_call(name: &str, args: &str, class: RiskClass) {
     if let Some(line) = tool_call_line(name, args, class, *IS_STDOUT_TERMINAL) {
-        println!("{line}");
+        outln!("{line}");
     }
 }
 
@@ -170,7 +171,7 @@ pub(crate) fn print_tool_result(name: &str, output: &Value, duration: Duration) 
         return;
     };
     for line in lines {
-        println!("{line}");
+        outln!("{line}");
     }
 }
 

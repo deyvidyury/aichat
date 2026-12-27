@@ -3,6 +3,7 @@ use super::*;
 
 use crate::client::{Message, MessageContent, MessageRole};
 use crate::render::MarkdownRender;
+use crate::tui::sink::outln;
 
 use anyhow::{bail, Context, Result};
 use fancy_regex::Regex;
@@ -447,7 +448,7 @@ impl Session {
         })?;
 
         if is_repl {
-            println!("✓ Saved the session to '{}'.", session_path.display());
+            outln!("✓ Saved the session to '{}'.", session_path.display());
         }
 
         if self.name() != session_name {

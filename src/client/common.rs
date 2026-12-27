@@ -4,6 +4,7 @@ use crate::{
     config::{Config, GlobalConfig, Input},
     function::{eval_tool_calls, FunctionDeclaration, ToolCall, ToolResult},
     render::render_stream,
+    tui::sink::{errln, outln},
     utils::*,
 };
 
@@ -464,7 +465,7 @@ pub async fn call_chat_completions_streaming(
     match send_ret {
         Ok(_) => {
             if !text.is_empty() && !text.ends_with('\n') {
-                println!();
+                outln!();
             }
             Ok((
                 text,
@@ -473,7 +474,7 @@ pub async fn call_chat_completions_streaming(
         }
         Err(err) => {
             if !text.is_empty() {
-                println!();
+                outln!();
             }
             Err(err)
         }
@@ -591,7 +592,7 @@ async fn set_client_models_config(client_config: &mut Value, client: &str) -> Re
                     .prompt()?;
             }
             Err(err) => {
-                eprintln!("✗ Fetch models failed: {err}");
+                errln!("✗ Fetch models failed: {err}");
             }
         }
     }

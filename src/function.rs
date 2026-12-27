@@ -7,7 +7,10 @@ use crate::{
         permission::{decide, prompt_approval, Decision},
         truncate_tool_output, RiskClass,
     },
-    tui::block::{print_tool_call, print_tool_result},
+    tui::{
+        block::{print_tool_call, print_tool_result},
+        sink::errln,
+    },
     utils::*,
 };
 
@@ -325,7 +328,7 @@ fn resolve_permission(
             prompt_approval(name, args, class, &mut config.approval_allowlist)
         }
         Decision::Ask => {
-            eprintln!("{}", non_tty_deny_message(name));
+            errln!("{}", non_tty_deny_message(name));
             Ok(Decision::Deny)
         }
         decision => Ok(decision),

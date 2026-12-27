@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::tui::sink::outln;
+
 use anyhow::{anyhow, bail, Context, Result};
 use fancy_regex::Regex;
 use futures_util::{stream, StreamExt};
@@ -146,7 +148,7 @@ pub async fn fetch_with_loaders(
                     save_file.write_all(&chunk).await?;
                 }
                 let contents = if size == 0 {
-                    println!("{}", warning_text(&format!("No content at '{path}'")));
+                    outln!("{}", warning_text(&format!("No content at '{path}'")));
                     String::new()
                 } else {
                     run_loader_command(&save_path, &extension, loader_command)?
@@ -215,7 +217,7 @@ pub async fn crawl_website(start_url: &str, options: CrawlOptions) -> Result<Vec
     let mut paths = vec![start_url.path().to_string()];
     let normalized_start_url = normalize_start_url(&start_url);
     if !options.no_log {
-        println!(
+        outln!(
             "Start crawling url={start_url} exclude={} extract={}",
             options.exclude.join(","),
             options.extract.as_deref().unwrap_or_default()
@@ -268,7 +270,7 @@ pub async fn crawl_website(start_url: &str, options: CrawlOptions) -> Result<Vec
             match res {
                 Ok((path, text, links)) => {
                     if !options.no_log {
-                        println!("Crawled {path}");
+                        outln!("Crawled {path}");
                     }
                     if !text.is_empty() {
                         result_pages.push(Page { path, text });
@@ -283,7 +285,7 @@ pub async fn crawl_website(start_url: &str, options: CrawlOptions) -> Result<Vec
                     if BREAK_ON_ERROR {
                         return Err(err);
                     } else if !options.no_log {
-                        println!("{}", error_text(&pretty_error(&err)));
+                        outln!("{}", error_text(&pretty_error(&err)));
                     }
                 }
             }

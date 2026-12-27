@@ -2,6 +2,7 @@ use self::splitter::*;
 
 use crate::client::*;
 use crate::config::*;
+use crate::tui::sink::outln;
 use crate::utils::*;
 
 mod serde_vectors;
@@ -66,7 +67,7 @@ impl Rag {
         if !*IS_STDOUT_TERMINAL {
             bail!("Failed to init rag in non-interactive mode");
         }
-        println!("⚙ Initializing RAG...");
+        outln!("⚙ Initializing RAG...");
         let (embedding_model, chunk_size, chunk_overlap) = Self::create_config(config)?;
         let (reranker_model, top_k) = {
             let config = config.read();
@@ -94,7 +95,7 @@ impl Rag {
         )
         .await?;
         if rag.save()? {
-            println!("✓ Saved RAG to '{}'.", save_path.display());
+            outln!("✓ Saved RAG to '{}'.", save_path.display());
         }
         Ok(rag)
     }
@@ -144,7 +145,7 @@ impl Rag {
         )
         .await?;
         if self.save()? {
-            println!("✓ Saved rag to '{}'.", self.path);
+            outln!("✓ Saved rag to '{}'.", self.path);
         }
         Ok(())
     }
@@ -160,7 +161,7 @@ impl Rag {
         };
         let embedding_model_id = match embedding_model_id {
             Some(value) => {
-                println!("Select embedding model: {value}");
+                outln!("Select embedding model: {value}");
                 value
             }
             None => {
@@ -176,14 +177,14 @@ impl Rag {
 
         let chunk_size = match chunk_size {
             Some(value) => {
-                println!("Set chunk size: {value}");
+                outln!("Set chunk size: {value}");
                 value
             }
             None => set_chunk_size(&embedding_model)?,
         };
         let chunk_overlap = match chunk_overlap {
             Some(value) => {
-                println!("Set chunk overlay: {value}");
+                outln!("Set chunk overlay: {value}");
                 value
             }
             None => {
@@ -377,12 +378,12 @@ impl Rag {
         let mut index = 0;
         let total = recursive_urls.len() + urls.len() + protocol_paths.len() + local_paths.len();
         let handle_error = |error: anyhow::Error, has_error: &mut bool| {
-            println!("{}", warning_text(&format!("⚠️ {error}")));
+            outln!("{}", warning_text(&format!("⚠️ {error}")));
             *has_error = true;
         };
         for start_url in recursive_urls {
             index += 1;
-            println!("Load {start_url}** [{index}/{total}]");
+            outln!("Load {start_url}** [{index}/{total}]");
             match load_recursive_url(&loaders, &start_url).await {
                 Ok(v) => loaded_documents.extend(v),
                 Err(err) => handle_error(err, &mut has_error),
@@ -390,7 +391,7 @@ impl Rag {
         }
         for url in urls {
             index += 1;
-            println!("Load {url} [{index}/{total}]");
+            outln!("Load {url} [{index}/{total}]");
             match load_url(&loaders, &url).await {
                 Ok(v) => loaded_documents.push(v),
                 Err(err) => handle_error(err, &mut has_error),
@@ -398,7 +399,7 @@ impl Rag {
         }
         for protocol_path in protocol_paths {
             index += 1;
-            println!("Load {protocol_path} [{index}/{total}]");
+            outln!("Load {protocol_path} [{index}/{total}]");
             match load_protocol_path(&loaders, &protocol_path) {
                 Ok(v) => loaded_documents.extend(v),
                 Err(err) => handle_error(err, &mut has_error),
@@ -406,7 +407,7 @@ impl Rag {
         }
         for local_path in local_paths {
             index += 1;
-            println!("Load {local_path} [{index}/{total}]");
+            outln!("Load {local_path} [{index}/{total}]");
             match load_file(&loaders, &local_path).await {
                 Ok(v) => loaded_documents.push(v),
                 Err(err) => handle_error(err, &mut has_error),

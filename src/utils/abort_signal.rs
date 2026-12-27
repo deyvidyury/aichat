@@ -69,6 +69,10 @@ pub async fn wait_abort_signal(abort_signal: &AbortSignal) {
 }
 
 pub fn poll_abort_signal(abort_signal: &AbortSignal) -> Result<bool> {
+    // While the fullscreen UI is capturing, it owns the keyboard events.
+    if crate::tui::sink::capturing() {
+        return Ok(false);
+    }
     if crossterm::event::poll(Duration::from_millis(25))? {
         if let Event::Key(key) = event::read()? {
             match key.code {

@@ -1,3 +1,5 @@
+use crate::tui::sink::{out, outln};
+
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
@@ -6,7 +8,7 @@ use std::io::{stdout, Write};
 /// Reads a single character from stdin without requiring Enter
 /// Returns the character if it's one of the valid options, or the default if Enter is pressed
 pub fn read_single_key(valid_chars: &[char], default: char, prompt: &str) -> Result<char> {
-    print!("{prompt}");
+    out!("{prompt}");
     stdout().flush()?;
 
     enable_raw_mode()?;
@@ -40,7 +42,7 @@ pub fn read_single_key(valid_chars: &[char], default: char, prompt: &str) -> Res
 
     // Print the chosen character and newline for clean output
     if let Ok(chosen) = &result {
-        println!("{chosen}");
+        outln!("{chosen}");
     }
 
     result

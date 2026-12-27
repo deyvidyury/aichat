@@ -1,6 +1,7 @@
 use super::{MarkdownRender, SseEvent};
 
-use crate::utils::{poll_abort_signal, spawn_spinner, AbortSignal};
+use crate::tui::sink::{out, outln};
+use crate::utils::{poll_abort_signal, spawn_spinner, wait_abort_signal, AbortSignal};
 
 use anyhow::Result;
 use crossterm::{
@@ -13,6 +14,23 @@ use std::{
 };
 use textwrap::core::display_width;
 use tokio::sync::mpsc::UnboundedReceiver;
+
+/// Fullscreen stream: the raw text goes straight into the captured transcript.
+pub async fn capture_stream(
+    mut rx: UnboundedReceiver<SseEvent>,
+    abort_signal: &AbortSignal,
+) -> Result<()> {
+    loop {
+        tokio::select! {
+            _ = wait_abort_signal(abort_signal) => break,
+            evt = rx.recv() => match evt {
+                Some(SseEvent::Text(text)) => out!("{text}"),
+                Some(SseEvent::Done) | None => break,
+            },
+        }
+    }
+    Ok(())
+}
 
 pub async fn markdown_stream(
     rx: UnboundedReceiver<SseEvent>,
@@ -27,7 +45,7 @@ pub async fn markdown_stream(
     disable_raw_mode()?;
 
     if ret.is_err() {
-        println!();
+        outln!();
     }
     ret
 }
@@ -49,7 +67,7 @@ pub async fn raw_stream(
 
             match evt {
                 SseEvent::Text(text) => {
-                    print!("{text}");
+                    out!("{text}");
                     stdout().flush()?;
                 }
                 SseEvent::Done => {

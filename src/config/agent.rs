@@ -3,6 +3,7 @@ use super::*;
 use crate::{
     client::Model,
     function::{run_llm_function, Functions},
+    tui::sink::outln,
 };
 
 use anyhow::{Context, Result};
@@ -145,7 +146,7 @@ impl Agent {
                     }
                     if *IS_STDOUT_TERMINAL {
                         if !printed {
-                            println!("⚙ Init agent variables...");
+                            outln!("⚙ Init agent variables...");
                             printed = true;
                         }
                         let value = Text::new(&format!(

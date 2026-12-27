@@ -1,5 +1,6 @@
 use crate::tool::permission::ApprovalMode;
 use crate::tui::sanitize::sanitize;
+use crate::tui::sink::outln;
 use crate::utils::{color_text, dimmed_text, IS_STDOUT_TERMINAL};
 
 use nu_ansi_term::Color;
@@ -190,7 +191,7 @@ pub(crate) fn print_status_line(info: &StatusInfo) {
         .map(|(w, _)| w as usize)
         .unwrap_or(COMPACT_WIDTH);
     if let Some(line) = status_line(info, width, true) {
-        println!("{line}");
+        outln!("{line}");
     }
 }
 

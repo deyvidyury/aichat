@@ -2,8 +2,9 @@ mod markdown;
 mod stream;
 
 pub use self::markdown::{MarkdownRender, RenderOptions};
-use self::stream::{markdown_stream, raw_stream};
+use self::stream::{capture_stream, markdown_stream, raw_stream};
 
+use crate::tui::sink::{self, errln};
 use crate::utils::{error_text, pretty_error, AbortSignal, IS_STDOUT_TERMINAL};
 use crate::{client::SseEvent, config::GlobalConfig};
 
@@ -15,7 +16,9 @@ pub async fn render_stream(
     config: &GlobalConfig,
     abort_signal: AbortSignal,
 ) -> Result<()> {
-    let ret = if *IS_STDOUT_TERMINAL && config.read().highlight {
+    let ret = if sink::capturing() {
+        capture_stream(rx, &abort_signal).await
+    } else if *IS_STDOUT_TERMINAL && config.read().highlight {
         let render_options = config.read().render_options()?;
         let mut render = MarkdownRender::init(render_options)?;
         markdown_stream(rx, &mut render, &abort_signal).await
@@ -26,5 +29,5 @@ pub async fn render_stream(
 }
 
 pub fn render_error(err: anyhow::Error) {
-    eprintln!("{}", error_text(&pretty_error(&err)));
+    errln!("{}", error_text(&pretty_error(&err)));
 }

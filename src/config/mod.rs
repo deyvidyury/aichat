@@ -19,6 +19,7 @@ use crate::rag::Rag;
 use crate::render::{MarkdownRender, RenderOptions};
 use crate::repl::{run_repl_command, split_args_text};
 use crate::tool::permission::ApprovalMode;
+use crate::tui::sink::{out, outln};
 use crate::utils::*;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -501,7 +502,7 @@ impl Config {
         let config_path = Self::config_file();
         let editor = self.editor()?;
         edit_file(&editor, &config_path)?;
-        println!(
+        outln!(
             "NOTE: Remember to restart {} if there are changes made to '{}",
             env!("CARGO_CRATE_NAME"),
             config_path.display(),
@@ -781,7 +782,7 @@ impl Config {
                 }
             }
         }
-        println!("✓ Successfully deleted {kind}.");
+        outln!("✓ Successfully deleted {kind}.");
         Ok(())
     }
 
@@ -1009,7 +1010,7 @@ impl Config {
         let editor = self.editor()?;
         edit_file(&editor, &role_path)?;
         if self.working_mode.is_repl() {
-            println!("✓ Saved the role to '{}'.", role_path.display());
+            outln!("✓ Saved the role to '{}'.", role_path.display());
         }
         Ok(())
     }
@@ -1263,7 +1264,7 @@ impl Config {
         } else {
             nu_ansi_term::Color::DarkGray
         };
-        print!(
+        out!(
             "\n📢 {}\n",
             color.italic().paint("Compressing the session."),
         );
@@ -1329,7 +1330,7 @@ impl Config {
         } else {
             nu_ansi_term::Color::DarkGray
         };
-        print!("\n📢 {}\n", color.italic().paint("Autonaming the session."),);
+        out!("\n📢 {}\n", color.italic().paint("Autonaming the session."),);
         tokio::spawn(async move {
             if let Err(err) = Config::autoname_session(&config).await {
                 warn!("Failed to autonaming the session: {err}");
@@ -1569,7 +1570,7 @@ impl Config {
         }
         let editor = self.editor()?;
         edit_file(&editor, &agent_config_path)?;
-        println!(
+        outln!(
             "NOTE: Remember to reload the agent if there are changes made to '{}'",
             agent_config_path.display()
         );
@@ -1905,7 +1906,7 @@ impl Config {
         let content = abortable_run_with_spinner(fetch(url), "Fetching models.yaml", abort_signal)
             .await
             .with_context(|| format!("Failed to fetch '{url}'"))?;
-        println!("✓ Fetched '{url}'");
+        outln!("✓ Fetched '{url}'");
         let list = serde_yaml::from_str::<Vec<ProviderModels>>(&content)
             .with_context(|| "Failed to parse models.yaml")?;
         let models_override = ModelsOverride {
@@ -1919,7 +1920,7 @@ impl Config {
         ensure_parent_exists(&model_override_path)?;
         std::fs::write(&model_override_path, models_override_data)
             .with_context(|| format!("Failed to write to '{}'", model_override_path.display()))?;
-        println!("✓ Updated '{}'", model_override_path.display());
+        outln!("✓ Updated '{}'", model_override_path.display());
         Ok(())
     }
 
@@ -1991,9 +1992,9 @@ impl Config {
         if *IS_STDOUT_TERMINAL {
             let render_options = self.render_options()?;
             let mut markdown_render = MarkdownRender::init(render_options)?;
-            println!("{}", markdown_render.render(text));
+            outln!("{}", markdown_render.render(text));
         } else {
-            println!("{text}");
+            outln!("{text}");
         }
         Ok(())
     }
@@ -2532,7 +2533,7 @@ pub async fn macro_execute(
     config.write().macro_flag = true;
     for step in &macro_value.steps {
         let command = Macro::interpolate_command(step, &variables);
-        println!(">> {}", multiline_text(&command));
+        outln!(">> {}", multiline_text(&command));
         run_repl_command(&config, abort_signal.clone(), &command).await?;
     }
     Ok(())
@@ -2695,7 +2696,7 @@ async fn create_config_file(config_path: &Path) -> Result<()> {
         std::fs::set_permissions(config_path, perms)?;
     }
 
-    println!("✓ Saved the config file to '{}'.\n", config_path.display());
+    outln!("✓ Saved the config file to '{}'.\n", config_path.display());
 
     Ok(())
 }

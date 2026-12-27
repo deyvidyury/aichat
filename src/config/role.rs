@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::client::{Message, MessageContent, MessageRole, Model};
+use crate::tui::sink::outln;
 
 use anyhow::Result;
 use fancy_regex::Regex;
@@ -150,7 +151,7 @@ impl Role {
         })?;
 
         if is_repl {
-            println!("✓ Saved role to '{}'.", role_path.display());
+            outln!("✓ Saved role to '{}'.", role_path.display());
         }
 
         if role_name != self.name {

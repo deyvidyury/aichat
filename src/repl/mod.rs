@@ -11,6 +11,7 @@ use crate::config::{
 };
 use crate::render::render_error;
 use crate::tui::editor::{Editor, EditorEvent, History, KeybindingMode};
+use crate::tui::sink::{out, outln};
 use crate::tui::status::{current_cwd, print_status_line, ScreenMode, StatusInfo};
 use crate::utils::{abortable_run_with_spinner, dimmed_text, set_text, AbortSignal};
 
@@ -201,7 +202,7 @@ impl Repl {
         if AssertState::False(StateFlags::AGENT | StateFlags::RAG)
             .assert(self.config.read().state())
         {
-            print!(
+            out!(
                 r#"Welcome to {} {}
 Type ".help" for additional help.
 "#,
@@ -226,7 +227,7 @@ Type ".help" for additional help.
                         }
                         Err(err) => {
                             render_error(err);
-                            println!()
+                            outln!()
                         }
                     }
                 }
@@ -298,37 +299,37 @@ pub async fn run_repl_command(
             ".info" => match args {
                 Some("role") => {
                     let info = config.read().role_info()?;
-                    print!("{info}");
+                    out!("{info}");
                 }
                 Some("session") => {
                     let info = config.read().session_info()?;
-                    print!("{info}");
+                    out!("{info}");
                 }
                 Some("rag") => {
                     let info = config.read().rag_info()?;
-                    print!("{info}");
+                    out!("{info}");
                 }
                 Some("agent") => {
                     let info = config.read().agent_info()?;
-                    print!("{info}");
+                    out!("{info}");
                 }
                 Some(_) => unknown_command()?,
                 None => {
                     let output = config.read().sysinfo()?;
-                    print!("{output}");
+                    out!("{output}");
                 }
             },
             ".model" => match args {
                 Some(name) => {
                     config.write().set_model(name)?;
                 }
-                None => println!("Usage: .model <name>"),
+                None => outln!("Usage: .model <name>"),
             },
             ".prompt" => match args {
                 Some(text) => {
                     config.write().use_prompt(text)?;
                 }
-                None => println!("Usage: .prompt <text>..."),
+                None => outln!("Usage: .prompt <text>..."),
             },
             ".role" => match args {
                 Some(args) => match args.split_once(['\n', ' ']) {
@@ -345,7 +346,7 @@ pub async fn run_repl_command(
                         config.write().use_role(name)?;
                     }
                 },
-                None => println!(
+                None => outln!(
                     r#"Usage:
     .role <name>                    # If the role exists, switch to it; otherwise, create a new role
     .role <name> [text]...          # Temporarily switch to the role, send the text, and switch back"#
@@ -384,7 +385,7 @@ pub async fn run_repl_command(
                     ret?;
                 }
                 None => {
-                    println!(r#"Usage: .agent <agent-name> [session-name] [key=value]..."#)
+                    outln!(r#"Usage: .agent <agent-name> [session-name] [key=value]..."#)
                 }
             },
             ".starter" => match args {
@@ -399,7 +400,7 @@ pub async fn run_repl_command(
                     }
                     match text {
                         Some(text) => {
-                            println!("{}", dimmed_text(&format!(">> {text}")));
+                            outln!("{}", dimmed_text(&format!(">> {text}")));
                             let input = Input::from_str(config, &text, None);
                             ask(config, abort_signal.clone(), input, true).await?;
                         }
@@ -421,7 +422,7 @@ pub async fn run_repl_command(
                     config.write().save_session(name)?;
                 }
                 _ => {
-                    println!(r#"Usage: .save <role|session> [name]"#)
+                    outln!(r#"Usage: .save <role|session> [name]"#)
                 }
             },
             ".edit" => {
@@ -445,7 +446,7 @@ pub async fn run_repl_command(
                         config.write().edit_agent_config()?;
                     }
                     _ => {
-                        println!(r#"Usage: .edit <config|role|session|rag-docs|agent-config>"#)
+                        outln!(r#"Usage: .edit <config|role|session|rag-docs|agent-config>"#)
                     }
                 }
             }
@@ -457,10 +458,10 @@ pub async fn run_repl_command(
                         abort_signal.clone(),
                     )
                     .await?;
-                    println!("✓ Successfully compressed the session.");
+                    outln!("✓ Successfully compressed the session.");
                 }
                 _ => {
-                    println!(r#"Usage: .compress session"#)
+                    outln!(r#"Usage: .compress session"#)
                 }
             },
             ".empty" => match args {
@@ -468,7 +469,7 @@ pub async fn run_repl_command(
                     config.write().empty_session()?;
                 }
                 _ => {
-                    println!(r#"Usage: .empty session"#)
+                    outln!(r#"Usage: .empty session"#)
                 }
             },
             ".rebuild" => match args {
@@ -476,16 +477,16 @@ pub async fn run_repl_command(
                     Config::rebuild_rag(config, abort_signal.clone()).await?;
                 }
                 _ => {
-                    println!(r#"Usage: .rebuild rag"#)
+                    outln!(r#"Usage: .rebuild rag"#)
                 }
             },
             ".sources" => match args {
                 Some("rag") => {
                     let output = Config::rag_sources(config)?;
-                    println!("{output}");
+                    outln!("{output}");
                 }
                 _ => {
-                    println!(r#"Usage: .sources rag"#)
+                    outln!(r#"Usage: .sources rag"#)
                 }
             },
             ".macro" => match split_first_arg(args) {
@@ -496,7 +497,7 @@ pub async fn run_repl_command(
                         macro_execute(config, name, extra, abort_signal.clone()).await?;
                     }
                 }
-                None => println!("Usage: .macro <name> <text>..."),
+                None => outln!("Usage: .macro <name> <text>..."),
             },
             ".file" => match args {
                 Some(args) => {
@@ -511,7 +512,7 @@ pub async fn run_repl_command(
                     .await?;
                     ask(config, abort_signal.clone(), input, true).await?;
                 }
-                None => println!(
+                None => outln!(
                     r#"Usage: .file <file|dir|url|cmd|loader:resource|%%>... [-- <text>...]
 
 .file /tmp/file.txt
@@ -558,7 +559,7 @@ pub async fn run_repl_command(
                     Config::update(config, args)?;
                 }
                 _ => {
-                    println!("Usage: .set <key> <value>...")
+                    outln!("Usage: .set <key> <value>...")
                 }
             },
             ".delete" => match args {
@@ -566,7 +567,7 @@ pub async fn run_repl_command(
                     Config::delete(config, args)?;
                 }
                 _ => {
-                    println!("Usage: .delete <role|session|rag|macro|agent-data>")
+                    outln!("Usage: .delete <role|session|rag|macro|agent-data>")
                 }
             },
             ".copy" => {
@@ -619,7 +620,7 @@ pub async fn run_repl_command(
     }
 
     if !config.read().macro_flag {
-        println!();
+        outln!();
     }
 
     Ok(false)
@@ -658,7 +659,7 @@ fn dump_repl_help() {
         .map(|cmd| format!("{:<24} {}", cmd.name, cmd.description))
         .collect::<Vec<String>>()
         .join("\n");
-    println!(
+    outln!(
         r###"{head}
 
 Type ::: to start multi-line editing, type ::: to finish it.
