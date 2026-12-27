@@ -27,6 +27,35 @@ fn is_abort_key(key: KeyEvent) -> bool {
             || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL)))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum KeyAction {
+    Abort,
+    Toggle,
+    Expand,
+    Editor,
+    Ignore,
+}
+
+/// Routes a key in the fullscreen UI. While a turn is running only the abort
+/// keys do anything: Ctrl+T and Ctrl+O are ignored so the turn is neither
+/// abandoned nor mutated mid-flight.
+fn key_action(key: KeyEvent, running: bool) -> KeyAction {
+    if running {
+        return if is_abort_key(key) {
+            KeyAction::Abort
+        } else {
+            KeyAction::Ignore
+        };
+    }
+    if is_toggle_key(key) {
+        KeyAction::Toggle
+    } else if is_expand_key(key) {
+        KeyAction::Expand
+    } else {
+        KeyAction::Editor
+    }
+}
+
 /// Output goes straight to the terminal while a suspended fullscreen UI waits
 /// for the approval prompt; dropping restores capture.
 struct SuspendGuard;
@@ -83,36 +112,36 @@ impl Repl {
                         None => return Err(anyhow!("terminal event stream ended")),
                     };
                     match event {
-                        Event::Key(key) if running => {
-                            if is_abort_key(key) && !self.abort_signal.aborted() {
-                                self.abort_signal.set_ctrlc();
-                                kill_all().await;
-                            }
-                        }
-                        Event::Key(key) if is_toggle_key(key) => {
-                            return Ok(FullscreenExit::Inline);
-                        }
-                        Event::Key(key) if is_expand_key(key) => {
-                            crate::tui::block::toggle_expansion();
-                        }
-                        Event::Key(key) => match key.code {
-                            KeyCode::PageUp => scroll_back += page,
-                            KeyCode::PageDown => scroll_back = scroll_back.saturating_sub(page),
-                            _ => match self.editor.handle_key(key, &mut self.completer) {
-                                EditorEvent::Continue => {}
-                                EditorEvent::Submit(line) => {
-                                    self.abort_signal.reset();
-                                    let config = self.config.clone();
-                                    let signal = self.abort_signal.clone();
-                                    let done_tx = done_tx.clone();
-                                    running = true;
-                                    tokio::spawn(async move {
-                                        let ret = run_repl_command(&config, signal, &line).await;
-                                        let _ = done_tx.send(ret);
-                                    });
+                        Event::Key(key) => match key_action(key, running) {
+                            KeyAction::Abort => {
+                                if !self.abort_signal.aborted() {
+                                    self.abort_signal.set_ctrlc();
+                                    kill_all().await;
                                 }
-                                EditorEvent::Interrupt => self.abort_signal.set_ctrlc(),
-                                EditorEvent::Exit => return Ok(FullscreenExit::Exit),
+                            }
+                            KeyAction::Ignore => {}
+                            KeyAction::Toggle => return Ok(FullscreenExit::Inline),
+                            KeyAction::Expand => crate::tui::block::toggle_expansion(),
+                            KeyAction::Editor => match key.code {
+                                KeyCode::PageUp => scroll_back += page,
+                                KeyCode::PageDown => scroll_back = scroll_back.saturating_sub(page),
+                                _ => match self.editor.handle_key(key, &mut self.completer) {
+                                    EditorEvent::Continue => {}
+                                    EditorEvent::Submit(line) => {
+                                        self.abort_signal.reset();
+                                        let config = self.config.clone();
+                                        let signal = self.abort_signal.clone();
+                                        let done_tx = done_tx.clone();
+                                        running = true;
+                                        tokio::spawn(async move {
+                                            let ret =
+                                                run_repl_command(&config, signal, &line).await;
+                                            let _ = done_tx.send(ret);
+                                        });
+                                    }
+                                    EditorEvent::Interrupt => self.abort_signal.set_ctrlc(),
+                                    EditorEvent::Exit => return Ok(FullscreenExit::Exit),
+                                },
                             },
                         },
                         Event::Paste(text) if !running => {
@@ -169,5 +198,53 @@ mod tests {
             KeyCode::Char('c'),
             KeyModifiers::NONE
         )));
+    }
+
+    fn press(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, modifiers)
+    }
+
+    #[test]
+    fn running_turn_only_routes_abort_keys() {
+        let ctrl = KeyModifiers::CONTROL;
+        assert_eq!(
+            key_action(press(KeyCode::Char('t'), ctrl), true),
+            KeyAction::Ignore,
+            "Ctrl+T must not leave fullscreen mid-turn"
+        );
+        assert_eq!(
+            key_action(press(KeyCode::Char('o'), ctrl), true),
+            KeyAction::Ignore,
+            "Ctrl+O must not mutate the transcript mid-turn"
+        );
+        assert_eq!(
+            key_action(press(KeyCode::Char('x'), KeyModifiers::NONE), true),
+            KeyAction::Ignore
+        );
+        assert_eq!(
+            key_action(press(KeyCode::Esc, KeyModifiers::NONE), true),
+            KeyAction::Abort
+        );
+        assert_eq!(
+            key_action(press(KeyCode::Char('c'), ctrl), true),
+            KeyAction::Abort
+        );
+    }
+
+    #[test]
+    fn idle_routes_toggle_expand_and_editor_keys() {
+        let ctrl = KeyModifiers::CONTROL;
+        assert_eq!(
+            key_action(press(KeyCode::Char('t'), ctrl), false),
+            KeyAction::Toggle
+        );
+        assert_eq!(
+            key_action(press(KeyCode::Char('o'), ctrl), false),
+            KeyAction::Expand
+        );
+        assert_eq!(
+            key_action(press(KeyCode::Char('a'), KeyModifiers::NONE), false),
+            KeyAction::Editor
+        );
     }
 }
