@@ -2,6 +2,7 @@ use std::io::{self, Write};
 use std::sync::{LazyLock, Mutex};
 
 use crossterm::{cursor, queue, style, terminal};
+use textwrap::core::display_width;
 use tokio::sync::Notify;
 
 use crate::tui::sanitize::sanitize;
@@ -15,8 +16,10 @@ struct State {
     transcript: String,
     spinner: Option<String>,
     live: Vec<String>,
-    /// Rows painted by the inline live block; the cursor sits one row below.
-    live_rows: usize,
+    /// Inline live block rows as last painted, and the width they were
+    /// truncated for; needed to clear correctly after a terminal resize.
+    painted_live: Vec<String>,
+    painted_width: usize,
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::default()));
@@ -49,7 +52,8 @@ pub(crate) fn end_capture() {
         state.suspended = false;
         state.spinner = None;
         state.live.clear();
-        state.live_rows = 0;
+        state.painted_live.clear();
+        state.painted_width = 0;
     }
 }
 
@@ -136,26 +140,49 @@ pub(crate) fn clear_live() {
     }
 }
 
+/// Rows the previously painted live block occupies at `width` columns. After
+/// a resize the terminal may have reflowed those rows, so recompute from the
+/// painted text instead of trusting the old line count.
+fn painted_rows(painted: &[String], painted_width: usize, width: usize) -> usize {
+    if painted.is_empty() {
+        return 0;
+    }
+    if painted_width == width {
+        return painted.len();
+    }
+    let width = width.max(1);
+    painted
+        .iter()
+        .map(|row| display_width(row).max(1).div_ceil(width))
+        .sum()
+}
+
 fn paint_live(state: &mut State) {
     if !*IS_STDOUT_TERMINAL {
         return;
     }
     let width = terminal::size().map(|(w, _)| w as usize).unwrap_or(80);
     let mut out = io::stdout();
-    if state.live_rows > 0 {
+    let rows_up = painted_rows(&state.painted_live, state.painted_width, width);
+    if rows_up > 0 {
         let _ = queue!(
             out,
             cursor::MoveToColumn(0),
-            cursor::MoveUp(state.live_rows.min(u16::MAX as usize) as u16),
+            cursor::MoveUp(rows_up.min(u16::MAX as usize) as u16),
             terminal::Clear(terminal::ClearType::FromCursorDown)
         );
     }
+    let mut painted = Vec::with_capacity(state.live.len());
     for line in &state.live {
-        let row = fit_width(line, width.saturating_sub(2));
-        let _ = queue!(out, style::Print(format!("  {row}\r\n")));
+        // Two columns of indent plus one free column: printing at the last
+        // column can auto-wrap and desync the row count.
+        let row = format!("  {}", fit_width(line, width.saturating_sub(3)));
+        let _ = queue!(out, style::Print(format!("{row}\r\n")));
+        painted.push(row);
     }
     let _ = out.flush();
-    state.live_rows = state.live.len();
+    state.painted_live = painted;
+    state.painted_width = width;
 }
 
 #[cfg(test)]
@@ -288,6 +315,16 @@ mod tests {
         );
         clear_live();
         assert!(live_lines().is_empty());
+    }
+
+    #[test]
+    fn painted_rows_accounts_for_reflow_after_resize() {
+        let painted = vec!["  aaaa".to_string(), "  bbbb".to_string()];
+        assert_eq!(painted_rows(&painted, 20, 20), 2);
+        assert_eq!(painted_rows(&painted, 20, 6), 2);
+        assert_eq!(painted_rows(&painted, 20, 4), 4);
+        assert_eq!(painted_rows(&painted, 20, 2), 6);
+        assert_eq!(painted_rows(&[], 20, 6), 0);
     }
 
     #[test]
