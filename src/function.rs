@@ -1,6 +1,5 @@
 use crate::{
     config::{Agent, Config, GlobalConfig},
-    render::{print_tool_call, print_tool_result},
     tool::{
         builtin::dispatch,
         classify,
@@ -8,6 +7,7 @@ use crate::{
         permission::{decide, prompt_approval, Decision},
         truncate_tool_output, RiskClass,
     },
+    tui::block::{print_tool_call, print_tool_result},
     utils::*,
 };
 
