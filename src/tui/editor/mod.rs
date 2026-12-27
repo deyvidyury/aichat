@@ -2,13 +2,12 @@ mod buffer;
 mod completion;
 mod history;
 
-pub(crate) use self::completion::{Completer, Completion};
+pub(crate) use self::completion::{Completer, Completion, Menu};
 pub(crate) use self::history::History;
 
 use self::buffer::{
     next_char_boundary, next_word_start, prev_char_boundary, word_end_after, Buffer,
 };
-use self::completion::Menu;
 
 use crate::tui::sanitize::sanitize;
 
@@ -75,6 +74,7 @@ pub(crate) struct Editor {
 }
 
 impl Editor {
+    #[cfg(test)]
     pub(crate) fn new(mode: KeybindingMode) -> Self {
         Self::with_history(mode, History::in_memory())
     }

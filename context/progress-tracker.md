@@ -127,7 +127,7 @@
 | 5.3  | Spinner com fase e tempo decorrido em `utils/spinner.rs`, parando em idle      | B      | ✅     |
 | 5.4  | `src/tui/status.rs`: linha de status, prioridade e compacto < 80 colunas       | B      | ✅     |
 | 5.5  | Editor próprio em `src/tui/editor/` (vi/emacs, multi linha, histórico 0600)     | C      | ✅     |
-| 5.6  | Corte do REPL para o editor novo; reedline fora do `Cargo.toml`                | D      | ⬜     |
+| 5.6  | Corte do REPL para o editor novo; reedline fora do `Cargo.toml`                | D      | ✅     |
 | 5.7  | Tela cheia com ratatui 0.30, Ctrl+T, redraw só em evento; crossterm 0.29       | D      | ⬜     |
 | 5.8  | Aprovação em tela cheia: suspende o TUI, `prompt_approval` com raw off         | C      | ⬜     |
 | 5.9  | Ctrl+O: expandir último bloco (inline reimprime; tela cheia alterna)            | B      | ⬜     |

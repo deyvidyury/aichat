@@ -67,6 +67,7 @@ pub(crate) struct History {
 }
 
 impl History {
+    #[cfg(test)]
     pub(crate) fn in_memory() -> Self {
         Self::default()
     }
@@ -79,6 +80,7 @@ impl History {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn entries(&self) -> &[String] {
         &self.entries
     }

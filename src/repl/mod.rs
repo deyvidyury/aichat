@@ -1,33 +1,23 @@
 mod completer;
-mod highlighter;
-mod prompt;
+mod line;
 
 use self::completer::ReplCompleter;
-use self::highlighter::ReplHighlighter;
-use self::prompt::ReplPrompt;
+use self::line::read_line;
 
 use crate::agent::agent_turn;
 use crate::config::{
-    macro_execute, AgentVariables, AssertState, Config, GlobalConfig, Input, LastMessage,
+    macro_execute, AgentVariables, AssertState, Config, GlobalConfig, Input, LastMessage, RoleLike,
     StateFlags,
 };
 use crate::render::render_error;
-use crate::utils::{abortable_run_with_spinner, dimmed_text, set_text, temp_file, AbortSignal};
+use crate::tui::editor::{Editor, EditorEvent, History, KeybindingMode};
+use crate::tui::status::{current_cwd, print_status_line, ScreenMode, StatusInfo};
+use crate::utils::{abortable_run_with_spinner, dimmed_text, set_text, AbortSignal};
 
 use anyhow::{bail, Context, Result};
-use crossterm::cursor::SetCursorStyle;
 use fancy_regex::Regex;
-use reedline::CursorConfig;
-use reedline::{
-    default_emacs_keybindings, default_vi_insert_keybindings, default_vi_normal_keybindings,
-    ColumnarMenu, EditCommand, EditMode, Emacs, KeyCode, KeyModifiers, Keybindings, Reedline,
-    ReedlineEvent, ReedlineMenu, ValidationResult, Validator, Vi,
-};
-use reedline::{MenuBuilder, Signal};
+use std::env;
 use std::sync::LazyLock;
-use std::{env, process};
-
-const MENU_NAME: &str = "completion_menu";
 
 static REPL_COMMANDS: LazyLock<[ReplCommand; 36]> = LazyLock::new(|| {
     [
@@ -190,21 +180,19 @@ static MULTILINE_RE: LazyLock<Regex> =
 
 pub struct Repl {
     config: GlobalConfig,
-    editor: Reedline,
-    prompt: ReplPrompt,
+    editor: Editor,
+    completer: ReplCompleter,
     abort_signal: AbortSignal,
 }
 
 impl Repl {
     pub fn init(config: &GlobalConfig, abort_signal: AbortSignal) -> Result<Self> {
-        let editor = Self::create_editor(config)?;
-
-        let prompt = ReplPrompt::new(config);
-
+        let history = History::open(Config::local_path("history.txt"));
+        let mode = KeybindingMode::from_config(&config.read().keybindings);
         Ok(Self {
             config: config.clone(),
-            editor,
-            prompt,
+            editor: Editor::with_history(mode, history),
+            completer: ReplCompleter::new(config),
             abort_signal,
         })
     }
@@ -226,9 +214,9 @@ Type ".help" for additional help.
             if self.abort_signal.aborted_ctrld() {
                 break;
             }
-            let sig = self.editor.read_line(&self.prompt);
-            match sig {
-                Ok(Signal::Success(line)) => {
+            print_status_line(&status_info(&self.config));
+            match read_line(&mut self.editor, &mut self.completer, &self.config)? {
+                EditorEvent::Submit(line) => {
                     self.abort_signal.reset();
                     match run_repl_command(&self.config, self.abort_signal.clone(), &line).await {
                         Ok(exit) => {
@@ -242,94 +230,32 @@ Type ".help" for additional help.
                         }
                     }
                 }
-                Ok(Signal::CtrlC) => {
-                    self.abort_signal.set_ctrlc();
-                    println!("(To exit, press Ctrl+D or enter \".exit\")\n");
-                }
-                Ok(Signal::CtrlD) => {
+                EditorEvent::Interrupt => self.abort_signal.set_ctrlc(),
+                EditorEvent::Exit => {
                     self.abort_signal.set_ctrld();
                     break;
                 }
-                _ => {}
+                EditorEvent::Continue => {}
             }
         }
         self.config.write().exit_session()?;
         Ok(())
     }
+}
 
-    fn create_editor(config: &GlobalConfig) -> Result<Reedline> {
-        let completer = ReplCompleter::new(config);
-        let highlighter = ReplHighlighter::new(config);
-        let menu = Self::create_menu();
-        let edit_mode = Self::create_edit_mode(config);
-        let cursor_config = CursorConfig {
-            vi_insert: Some(SetCursorStyle::BlinkingBar),
-            vi_normal: Some(SetCursorStyle::SteadyBlock),
-            emacs: None,
-        };
-        let mut editor = Reedline::create()
-            .with_completer(Box::new(completer))
-            .with_highlighter(Box::new(highlighter))
-            .with_menu(menu)
-            .with_edit_mode(edit_mode)
-            .with_cursor_config(cursor_config)
-            .with_quick_completions(true)
-            .with_partial_completions(true)
-            .use_bracketed_paste(true)
-            .with_validator(Box::new(ReplValidator))
-            .with_ansi_colors(true);
-
-        if let Ok(cmd) = config.read().editor() {
-            let temp_file = temp_file("-repl-", ".md");
-            let command = process::Command::new(cmd);
-            editor = editor.with_buffer_editor(command, temp_file);
-        }
-
-        Ok(editor)
-    }
-
-    fn extra_keybindings(keybindings: &mut Keybindings) {
-        keybindings.add_binding(
-            KeyModifiers::NONE,
-            KeyCode::Tab,
-            ReedlineEvent::UntilFound(vec![
-                ReedlineEvent::Menu(MENU_NAME.to_string()),
-                ReedlineEvent::MenuNext,
-            ]),
-        );
-        keybindings.add_binding(
-            KeyModifiers::SHIFT,
-            KeyCode::BackTab,
-            ReedlineEvent::MenuPrevious,
-        );
-        keybindings.add_binding(
-            KeyModifiers::CONTROL,
-            KeyCode::Enter,
-            ReedlineEvent::Edit(vec![EditCommand::InsertNewline]),
-        );
-        keybindings.add_binding(
-            KeyModifiers::CONTROL,
-            KeyCode::Char('j'),
-            ReedlineEvent::Edit(vec![EditCommand::InsertNewline]),
-        );
-    }
-
-    fn create_edit_mode(config: &GlobalConfig) -> Box<dyn EditMode> {
-        let edit_mode: Box<dyn EditMode> = if config.read().keybindings == "vi" {
-            let mut insert_keybindings = default_vi_insert_keybindings();
-            Self::extra_keybindings(&mut insert_keybindings);
-            Box::new(Vi::new(insert_keybindings, default_vi_normal_keybindings()))
-        } else {
-            let mut keybindings = default_emacs_keybindings();
-            Self::extra_keybindings(&mut keybindings);
-            Box::new(Emacs::new(keybindings))
-        };
-        edit_mode
-    }
-
-    fn create_menu() -> ReedlineMenu {
-        let completion_menu = ColumnarMenu::default().with_name(MENU_NAME);
-        ReedlineMenu::EngineCompleter(Box::new(completion_menu))
+fn status_info(config: &GlobalConfig) -> StatusInfo {
+    let guard = config.read();
+    let role = guard
+        .agent
+        .as_ref()
+        .map(|agent| agent.name().to_string())
+        .or_else(|| guard.role.as_ref().map(|role| role.name().to_string()));
+    StatusInfo {
+        model: guard.extract_role().model().id(),
+        mode: guard.approval_mode,
+        cwd: current_cwd(),
+        role,
+        screen: ScreenMode::Inline,
     }
 }
 
@@ -351,20 +277,6 @@ impl ReplCommand {
 
     fn is_valid(&self, flags: StateFlags) -> bool {
         self.state.assert(flags)
-    }
-}
-
-/// A default validator which checks for mismatched quotes and brackets
-struct ReplValidator;
-
-impl Validator for ReplValidator {
-    fn validate(&self, line: &str) -> ValidationResult {
-        let line = line.trim();
-        if line.starts_with(r#":::"#) && !line[3..].ends_with(r#":::"#) {
-            ValidationResult::Incomplete
-        } else {
-            ValidationResult::Complete
-        }
     }
 }
 
@@ -750,8 +662,7 @@ fn dump_repl_help() {
         r###"{head}
 
 Type ::: to start multi-line editing, type ::: to finish it.
-Press Ctrl+O to open an editor for editing the input buffer.
-Press Ctrl+C to cancel the response, Ctrl+D to exit the REPL."###,
+Press Ctrl+C to cancel the response (or exit with empty input), Ctrl+D to exit the REPL."###,
     );
 }
 

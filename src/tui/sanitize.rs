@@ -4,7 +4,6 @@ use std::str::Chars;
 /// Strips ANSI escape sequences and control characters from text that comes
 /// from outside (tool output, file content, names, arguments), keeping `\n`,
 /// `\t` and printable Unicode. Color added by the render layer goes on after.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn sanitize(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();

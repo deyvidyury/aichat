@@ -6,7 +6,6 @@ use crate::{
     utils::fuzzy_filter,
 };
 
-use reedline::{Span, Suggestion};
 use std::collections::HashMap;
 
 impl Completer for ReplCompleter {
@@ -79,22 +78,6 @@ impl Completer for ReplCompleter {
             }))
         }
         suggestions
-    }
-}
-
-impl reedline::Completer for ReplCompleter {
-    fn complete(&mut self, line: &str, pos: usize) -> Vec<Suggestion> {
-        <Self as Completer>::complete(self, line, pos)
-            .into_iter()
-            .map(|c| Suggestion {
-                value: c.value,
-                description: c.description,
-                style: None,
-                extra: None,
-                span: Span::new(c.start, c.end),
-                append_whitespace: false,
-            })
-            .collect()
     }
 }
 

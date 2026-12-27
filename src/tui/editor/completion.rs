@@ -37,7 +37,6 @@ impl Menu {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn candidates(&self) -> &[Completion] {
         &self.candidates
     }

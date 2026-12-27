@@ -15,9 +15,9 @@ const ELLIPSIS: char = '…';
 
 /// Which screen the TUI is drawing on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) enum ScreenMode {
     Inline,
+    #[cfg_attr(not(test), expect(dead_code))]
     Fullscreen,
 }
 
@@ -64,7 +64,7 @@ fn inline_text(text: &str) -> String {
 }
 
 /// Cuts `text` to at most `max` display columns, appending `…` when cut.
-fn fit_width(text: &str, max: usize) -> String {
+pub(crate) fn fit_width(text: &str, max: usize) -> String {
     if display_width(text) <= max {
         return text.to_string();
     }
@@ -88,7 +88,6 @@ fn fit_width(text: &str, max: usize) -> String {
 /// Shortens `cwd` for display: paths under `home` become `~/` plus the last
 /// two components; other paths keep the last two components with a leading
 /// `…/` when something was dropped.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn shorten_cwd(cwd: &Path, home: Option<&Path>) -> String {
     let normal_parts = |path: &Path| -> Vec<String> {
         path.components()
@@ -120,7 +119,6 @@ pub(crate) fn shorten_cwd(cwd: &Path, home: Option<&Path>) -> String {
 }
 
 /// Current working directory shortened for the status line.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn current_cwd() -> String {
     let cwd = std::env::current_dir().unwrap_or_default();
     let home = std::env::var_os("HOME")
@@ -159,7 +157,6 @@ fn joined_width(fields: &[(StatusField, String)]) -> usize {
 /// Below [`COMPACT_WIDTH`] columns the low-priority fields (role, screen) are
 /// hidden; in any width, fields are dropped from the right until the line
 /// fits, and the model name is truncated with `…` as a last resort.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn status_line(info: &StatusInfo, width: usize, tty: bool) -> Option<String> {
     if !tty {
         return None;
@@ -185,7 +182,6 @@ pub(crate) fn status_line(info: &StatusInfo, width: usize, tty: bool) -> Option<
 }
 
 /// Prints the status line once above the prompt (TTY only).
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn print_status_line(info: &StatusInfo) {
     if !*IS_STDOUT_TERMINAL {
         return;
