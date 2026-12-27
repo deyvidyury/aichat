@@ -1,5 +1,6 @@
 use super::{MarkdownRender, SseEvent};
 
+use crate::tui::sanitize::sanitize;
 use crate::tui::sink::{out, outln};
 use crate::utils::{poll_abort_signal, spawn_spinner, wait_abort_signal, AbortSignal};
 
@@ -67,7 +68,7 @@ pub async fn raw_stream(
 
             match evt {
                 SseEvent::Text(text) => {
-                    out!("{text}");
+                    out!("{}", sanitize(&text));
                     stdout().flush()?;
                 }
                 SseEvent::Done => {
@@ -106,6 +107,7 @@ async fn markdown_stream_inner(
 
             match reply_event {
                 SseEvent::Text(mut text) => {
+                    text = sanitize(&text);
                     // tab width hacking
                     text = text.replace('\t', "    ");
 
@@ -232,4 +234,26 @@ fn split_line_tail(text: &str) -> (&str, &str) {
 fn need_rows(text: &str, columns: u16) -> u16 {
     let buffer_width = display_width(text).max(1) as u16;
     buffer_width.div_ceil(columns)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tui::sink;
+    use crate::utils::create_abort_signal;
+    use pretty_assertions::assert_eq;
+
+    #[tokio::test]
+    async fn raw_stream_sanitizes_model_text() {
+        let _lock = sink::tests_support::TEST_LOCK.lock().await;
+        sink::begin_capture();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send(SseEvent::Text("a\x1b[2Jb\nc".to_string())).unwrap();
+        tx.send(SseEvent::Done).unwrap();
+        let abort = create_abort_signal();
+        raw_stream(rx, &abort).await.unwrap();
+        let (transcript, _) = sink::snapshot();
+        sink::end_capture();
+        assert_eq!(transcript, "ab\nc");
+    }
 }

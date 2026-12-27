@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use anyhow::Result;
 use serde::Deserialize;
 
+use crate::tui::sanitize::sanitize;
 use crate::utils::read_single_key;
 
 use super::RiskClass;
@@ -87,12 +88,14 @@ fn apply_prompt_key(key: char, allowlist: &mut HashSet<String>, name: &str) -> D
 }
 
 fn approval_prompt_text(name: &str, args: &str, class: RiskClass) -> String {
+    let name = sanitize(name);
+    let args = sanitize(args);
     let args = if args.chars().count() > MAX_PROMPT_ARGS_CHARS {
         let mut preview: String = args.chars().take(MAX_PROMPT_ARGS_CHARS).collect();
         preview.push_str("...");
         preview
     } else {
-        args.to_string()
+        args
     };
     format!(
         "⚙ {name}: {args} [{label}]\n  y = allow once · a = always this tool (session) · n = deny ",
@@ -210,6 +213,24 @@ mod tests {
         let text = approval_prompt_text("fs_read", "{\"path\":\"a.txt\"}", RiskClass::ReadOnly);
         assert!(text.contains("{\"path\":\"a.txt\"}"));
         assert!(text.contains("[ReadOnly]"));
+    }
+
+    #[test]
+    fn approval_prompt_text_sanitizes_name_and_args() {
+        let text = approval_prompt_text("shell\x1b[2J", "evil\x1b]0;title\x07", RiskClass::Shell);
+        assert!(!text.contains('\x1b'), "escape leaked: {text:?}");
+        assert!(text.contains("⚙ shell: evil [Shell]"), "got: {text}");
+    }
+
+    #[test]
+    fn approval_prompt_text_truncates_sanitized_args() {
+        let text = approval_prompt_text(
+            "shell",
+            &format!("\x1b[31m{}", "x".repeat(500)),
+            RiskClass::Shell,
+        );
+        assert_eq!(text.matches('x').count(), MAX_PROMPT_ARGS_CHARS);
+        assert!(text.contains("... ["), "got: {text}");
     }
 
     #[test]

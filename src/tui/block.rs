@@ -1,4 +1,5 @@
 use crate::tool::RiskClass;
+use crate::tui::sanitize::sanitize;
 use crate::tui::sink::{self, outln};
 use crate::utils::{color_text, dimmed_text, warning_text, IS_STDOUT_TERMINAL};
 
@@ -112,7 +113,8 @@ fn tool_call_line(name: &str, args: &str, class: RiskClass, tty: bool) -> Option
     if !tty {
         return None;
     }
-    let args = truncate_display(args, MAX_TOOL_CALL_ARGS_CHARS);
+    let name = sanitize(name);
+    let args = truncate_display(&sanitize(args), MAX_TOOL_CALL_ARGS_CHARS);
     let head = format!("  → {name} \"{args}\"");
     let label = format!("[{}]", class.label());
     let label = if is_risky_class(class) {
@@ -173,12 +175,12 @@ fn summarize_tool_result(output: &Value) -> ToolResultSummary {
         return ToolResultSummary {
             ok: false,
             denied: error == "denied by user",
-            meta: error.to_string(),
+            meta: sanitize(error),
             preview: None,
         };
     }
 
-    let text = output_text(output);
+    let text = sanitize(&output_text(output));
     let exit_code = output.get("exit_code").and_then(Value::as_i64);
     let lines = text.lines().count();
     let mut meta = vec![];
@@ -219,6 +221,7 @@ fn tool_result_lines(
         return None;
     }
     let summary = summarize_tool_result(output);
+    let name = sanitize(name);
     let symbol = if summary.ok {
         color_text("✓", Color::Green)
     } else {
@@ -433,6 +436,53 @@ mod tests {
         let plain = sanitize(&line);
         assert!(plain.ends_with("…\" [Mutating]"), "got: {plain}");
         assert_eq!(plain.matches('x').count(), MAX_TOOL_CALL_ARGS_CHARS);
+    }
+
+    #[test]
+    fn tool_call_line_sanitizes_name_and_args() {
+        let line = tool_call_line(
+            "shell\x1b[2J",
+            "\x1b[31m{\"command\":\"ls\"}\x1b[0m",
+            RiskClass::Shell,
+            true,
+        )
+        .unwrap();
+        assert_eq!(sanitize(&line), r#"  → shell "{"command":"ls"}" [Shell]"#);
+    }
+
+    #[test]
+    fn tool_call_line_truncates_sanitized_args_not_escapes() {
+        let args = format!("\x1b[31m{}\x1b[0m", "x".repeat(200));
+        let line = tool_call_line("fs_write", &args, RiskClass::Mutating, true).unwrap();
+        let plain = sanitize(&line);
+        assert!(plain.ends_with("…\" [Mutating]"), "got: {plain}");
+        assert_eq!(plain.matches('x').count(), MAX_TOOL_CALL_ARGS_CHARS);
+    }
+
+    #[test]
+    fn tool_result_lines_sanitize_name_and_preview() {
+        let output = json!({
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": "\x1b[2Jbad\x1b[0m\n"
+        });
+        let lines = tool_result_lines(
+            "shell\x1b]0;title\x07",
+            &output,
+            Duration::from_millis(80),
+            true,
+        )
+        .unwrap();
+        let plain: Vec<String> = lines.iter().map(|line| sanitize(line)).collect();
+        assert_eq!(plain, vec!["  ✗ shell (0.08s, exit 1, 1 line)", "    bad"]);
+    }
+
+    #[test]
+    fn tool_result_lines_sanitize_error_meta() {
+        let output = json!({ "error": "bad \x1b[2Jinput" });
+        let lines = tool_result_lines("fs_read", &output, Duration::from_secs(1), true).unwrap();
+        let plain: Vec<String> = lines.iter().map(|line| sanitize(line)).collect();
+        assert_eq!(plain, vec!["  ✗ fs_read (1.00s, bad input)"]);
     }
 
     #[test]

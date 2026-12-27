@@ -1,5 +1,6 @@
 use super::{poll_abort_signal, wait_abort_signal, AbortSignal, IS_STDOUT_TERMINAL};
 
+use crate::tui::sanitize::sanitize;
 use crate::tui::sink;
 
 use anyhow::{bail, Result};
@@ -22,6 +23,7 @@ const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "�
 const FRAME_INTERVAL: Duration = Duration::from_millis(80);
 
 fn format_spinner_line(index: usize, message: &str, elapsed: Duration) -> String {
+    let message = sanitize(message).replace(['\n', '\t'], " ");
     if message.is_empty() {
         return String::new();
     }
@@ -284,6 +286,12 @@ mod tests {
     #[test]
     fn empty_message_draws_nothing() {
         assert_eq!(format_spinner_line(0, "", Duration::from_secs(3)), "");
+    }
+
+    #[test]
+    fn spinner_line_sanitizes_and_flattens_message() {
+        let line = format_spinner_line(0, "Running evil\x1b[2J\nname", Duration::from_secs(1));
+        assert_eq!(line, "⠋ Running evil name 1s");
     }
 
     #[test]

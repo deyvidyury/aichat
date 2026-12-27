@@ -1989,10 +1989,11 @@ impl Config {
     }
 
     pub fn print_markdown(&self, text: &str) -> Result<()> {
+        let text = crate::tui::sanitize::sanitize(text);
         if *IS_STDOUT_TERMINAL {
             let render_options = self.render_options()?;
             let mut markdown_render = MarkdownRender::init(render_options)?;
-            outln!("{}", markdown_render.render(text));
+            outln!("{}", markdown_render.render(&text));
         } else {
             outln!("{text}");
         }
@@ -2842,5 +2843,20 @@ mod tests {
             ..Default::default()
         };
         assert!(config.select_functions(&Role::default()).is_none());
+    }
+
+    #[test]
+    fn print_markdown_sanitizes_external_text() {
+        let _lock = crate::tui::sink::tests_support::TEST_LOCK.blocking_lock();
+        crate::tui::sink::begin_capture();
+        let config = Config::default();
+        config.print_markdown("a\x1b[2Jb\nc").unwrap();
+        let (transcript, _) = crate::tui::sink::snapshot();
+        crate::tui::sink::end_capture();
+        let plain = crate::tui::sanitize::sanitize(&transcript);
+        assert_eq!(plain, "ab\nc\n");
+        if !*IS_STDOUT_TERMINAL {
+            assert_eq!(transcript, "ab\nc\n", "pipe output must be plain");
+        }
     }
 }

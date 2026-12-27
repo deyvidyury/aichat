@@ -125,11 +125,16 @@ macro_rules! errln {
 pub(crate) use {errln, out, outln};
 
 #[cfg(test)]
+pub(crate) mod tests_support {
+    /// Serializes tests that swap the global capture state across modules.
+    pub(crate) static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+}
+
+#[cfg(test)]
 mod tests {
+    use super::tests_support::TEST_LOCK;
     use super::*;
     use pretty_assertions::assert_eq;
-
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     struct Capture;
 
@@ -148,7 +153,7 @@ mod tests {
 
     #[test]
     fn capture_collects_print_macros_into_transcript() {
-        let _lock = TEST_LOCK.lock().unwrap();
+        let _lock = TEST_LOCK.blocking_lock();
         let _capture = Capture::start();
         assert!(capturing());
         out!("a");
@@ -161,14 +166,14 @@ mod tests {
 
     #[test]
     fn end_capture_restores_direct_output() {
-        let _lock = TEST_LOCK.lock().unwrap();
+        let _lock = TEST_LOCK.blocking_lock();
         drop(Capture::start());
         assert!(!capturing());
     }
 
     #[test]
     fn begin_capture_clears_previous_transcript() {
-        let _lock = TEST_LOCK.lock().unwrap();
+        let _lock = TEST_LOCK.blocking_lock();
         let _capture = Capture::start();
         out!("old");
         begin_capture();
@@ -179,7 +184,7 @@ mod tests {
 
     #[test]
     fn spinner_line_is_part_of_the_snapshot() {
-        let _lock = TEST_LOCK.lock().unwrap();
+        let _lock = TEST_LOCK.blocking_lock();
         let _capture = Capture::start();
         set_spinner(Some("⠋ Waiting 0s".to_string()));
         assert_eq!(snapshot().1.as_deref(), Some("⠋ Waiting 0s"));
@@ -189,7 +194,7 @@ mod tests {
 
     #[test]
     fn suspending_pauses_capture_and_keeps_the_transcript() {
-        let _lock = TEST_LOCK.lock().unwrap();
+        let _lock = TEST_LOCK.blocking_lock();
         let _capture = Capture::start();
         out!("kept");
         set_suspended(true);
@@ -203,7 +208,7 @@ mod tests {
     #[tokio::test]
     async fn captured_output_wakes_the_redraw_waiter() {
         {
-            let _lock = TEST_LOCK.lock().unwrap();
+            let _lock = TEST_LOCK.lock().await;
             let _capture = Capture::start();
             out!("x");
         }

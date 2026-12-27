@@ -26,6 +26,7 @@ use crate::config::{
 };
 use crate::render::render_error;
 use crate::repl::Repl;
+use crate::tui::sanitize::sanitize;
 use crate::utils::*;
 
 use anyhow::{bail, Result};
@@ -241,7 +242,10 @@ async fn shell_execute(
     }
     if *IS_STDOUT_TERMINAL {
         let options = ["execute", "revise", "describe", "copy", "quit"];
-        let command = color_text(eval_str.trim(), nu_ansi_term::Color::Rgb(255, 165, 0));
+        let command = color_text(
+            &sanitize(eval_str.trim()),
+            nu_ansi_term::Color::Rgb(255, 165, 0),
+        );
         let first_letter_color = nu_ansi_term::Color::Cyan;
         let prompt_text = options
             .iter()
@@ -300,7 +304,7 @@ async fn shell_execute(
             break;
         }
     } else {
-        println!("{eval_str}");
+        println!("{}", sanitize(&eval_str));
     }
     Ok(())
 }
