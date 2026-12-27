@@ -1,8 +1,10 @@
 use super::completer::ReplCompleter;
 
 use crate::config::GlobalConfig;
+use crate::tui::block::last_block_text;
 use crate::tui::editor::{frame, Editor, EditorEvent};
-use crate::tui::fullscreen::is_toggle_key;
+use crate::tui::fullscreen::{is_expand_key, is_toggle_key};
+use crate::tui::sanitize::sanitize;
 
 use anyhow::Result;
 use crossterm::cursor::{MoveToColumn, MoveToNextLine, MoveUp, SetCursorStyle};
@@ -36,6 +38,13 @@ pub(super) fn read_line(
             Event::Key(key) if is_toggle_key(key) => {
                 ui.clear(&mut out)?;
                 return Ok(LineOutcome::Fullscreen);
+            }
+            Event::Key(key) if is_expand_key(key) => {
+                if let Some(full) = last_block_text() {
+                    ui.clear(&mut out)?;
+                    print_block(&mut out, &full)?;
+                    ui.draw(&mut out, editor, &left, &right)?;
+                }
             }
             Event::Key(key) => match editor.handle_key(key, completer) {
                 EditorEvent::Continue => ui.draw(&mut out, editor, &left, &right)?,
@@ -139,6 +148,15 @@ impl LineUi {
         self.cursor_row = 0;
         Ok(())
     }
+}
+
+/// Prints the full output of the last tool block above the prompt.
+fn print_block<W: Write>(out: &mut W, text: &str) -> io::Result<()> {
+    let text = sanitize(text);
+    for line in text.trim_end_matches('\n').lines() {
+        write!(out, "{line}\r\n")?;
+    }
+    out.flush()
 }
 
 fn cursor_up<W: Write>(out: &mut W, n: usize) -> io::Result<()> {

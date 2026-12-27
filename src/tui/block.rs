@@ -1,9 +1,11 @@
 use crate::tool::RiskClass;
-use crate::tui::sink::outln;
+use crate::tui::sink::{self, outln};
 use crate::utils::{color_text, dimmed_text, warning_text, IS_STDOUT_TERMINAL};
 
 use nu_ansi_term::Color;
 use serde_json::Value;
+use std::fs;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 /// Max chars of the JSON arguments shown on a tool call status line.
@@ -12,6 +14,80 @@ const MAX_TOOL_CALL_ARGS_CHARS: usize = 120;
 const MAX_RESULT_PREVIEW_LINES: usize = 3;
 /// Max chars per preview line.
 const MAX_RESULT_PREVIEW_CHARS: usize = 100;
+/// Citation appended by `truncate_tool_output` when the full output is archived.
+const SAVED_OUTPUT_PREFIX: &str = "[full output saved to ";
+
+/// Last tool result, kept for Ctrl+O expansion.
+struct LastBlock {
+    full: String,
+    /// End of the block in the captured fullscreen transcript, when it was
+    /// printed while capturing.
+    end_offset: Option<usize>,
+    expanded: bool,
+}
+
+static LAST_BLOCK: LazyLock<Mutex<Option<LastBlock>>> = LazyLock::new(|| Mutex::new(None));
+
+fn remember_block(full: String, end_offset: Option<usize>) {
+    if let Ok(mut slot) = LAST_BLOCK.lock() {
+        *slot = Some(LastBlock {
+            full,
+            end_offset,
+            expanded: false,
+        });
+    }
+}
+
+/// Full text of the last tool result, for reprinting it in inline mode.
+pub(crate) fn last_block_text() -> Option<String> {
+    LAST_BLOCK
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().map(|block| block.full.clone()))
+}
+
+/// Expands or collapses the last block in the fullscreen transcript.
+pub(crate) fn toggle_expansion() {
+    if let Ok(mut slot) = LAST_BLOCK.lock() {
+        if let Some(block) = slot.as_mut() {
+            block.expanded = !block.expanded;
+        }
+    }
+}
+
+/// The fullscreen transcript starts over, so the block position and the
+/// expanded state no longer apply; the full text stays for inline Ctrl+O.
+pub(crate) fn reset_expansion() {
+    if let Ok(mut slot) = LAST_BLOCK.lock() {
+        if let Some(block) = slot.as_mut() {
+            block.expanded = false;
+            block.end_offset = None;
+        }
+    }
+}
+
+/// Adds the full output of the last block right after it when expanded.
+pub(crate) fn expand_transcript(transcript: &str) -> String {
+    let expanded = LAST_BLOCK.lock().ok().and_then(|slot| {
+        slot.as_ref()
+            .filter(|block| block.expanded)
+            .map(|block| (block.end_offset, block.full.clone()))
+    });
+    let Some((end_offset, full)) = expanded else {
+        return transcript.to_string();
+    };
+    let mut at = end_offset.unwrap_or(transcript.len()).min(transcript.len());
+    while !transcript.is_char_boundary(at) {
+        at -= 1;
+    }
+    let full = full.trim_end_matches('\n');
+    let mut out = String::with_capacity(transcript.len() + full.len() + 1);
+    out.push_str(&transcript[..at]);
+    out.push_str(full);
+    out.push('\n');
+    out.push_str(&transcript[at..]);
+    out
+}
 
 fn is_risky_class(class: RiskClass) -> bool {
     matches!(
@@ -165,6 +241,27 @@ fn tool_result_lines(
     Some(lines)
 }
 
+/// Reads the archived output cited by a truncation notice, recovering the
+/// plain text from the stored JSON value.
+fn archived_output(text: &str) -> Option<String> {
+    let path = text.lines().rev().find_map(|line| {
+        line.trim()
+            .strip_prefix(SAVED_OUTPUT_PREFIX)
+            .and_then(|line| line.strip_suffix(']'))
+    })?;
+    let contents = fs::read_to_string(path).ok()?;
+    Some(
+        serde_json::from_str::<Value>(&contents)
+            .map(|value| output_text(&value))
+            .unwrap_or(contents),
+    )
+}
+
+fn full_output_text(output: &Value) -> String {
+    let text = output_text(output);
+    archived_output(&text).unwrap_or(text)
+}
+
 /// Prints the status line for a tool result after it runs (TTY only).
 pub(crate) fn print_tool_result(name: &str, output: &Value, duration: Duration) {
     let Some(lines) = tool_result_lines(name, output, duration, *IS_STDOUT_TERMINAL) else {
@@ -173,14 +270,85 @@ pub(crate) fn print_tool_result(name: &str, output: &Value, duration: Duration) 
     for line in lines {
         outln!("{line}");
     }
+    let end_offset = sink::capturing().then(sink::transcript_len);
+    remember_block(full_output_text(output), end_offset);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tui::sanitize::sanitize;
+    use crate::utils::temp_file;
     use pretty_assertions::assert_eq;
     use serde_json::json;
+
+    static BLOCK_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn clear_block() {
+        if let Ok(mut slot) = LAST_BLOCK.lock() {
+            *slot = None;
+        }
+    }
+
+    #[test]
+    fn full_output_text_reads_archived_file() {
+        let path = temp_file("-block-test-", ".txt");
+        fs::write(
+            &path,
+            r#"{"exit_code":0,"stdout":"full line\n","stderr":""}"#,
+        )
+        .unwrap();
+        let output = json!(format!("head\n[full output saved to {}]", path.display()));
+        assert_eq!(full_output_text(&output), "full line\n");
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn full_output_text_keeps_plain_output_and_missing_archive() {
+        assert_eq!(full_output_text(&json!("plain")), "plain");
+        let output = json!("head\n[full output saved to /no/such/file]");
+        assert_eq!(
+            full_output_text(&output),
+            "head\n[full output saved to /no/such/file]"
+        );
+    }
+
+    #[test]
+    fn expand_transcript_inserts_full_output_at_block_end_when_expanded() {
+        let _lock = BLOCK_TEST_LOCK.lock().unwrap();
+        let transcript = "head\nnow\n tail";
+        remember_block("full\nline\n".to_string(), Some(5));
+        assert_eq!(expand_transcript(transcript), transcript);
+        toggle_expansion();
+        assert_eq!(
+            expand_transcript(transcript),
+            "head\nfull\nline\nnow\n tail"
+        );
+        toggle_expansion();
+        assert_eq!(expand_transcript(transcript), transcript);
+        clear_block();
+    }
+
+    #[test]
+    fn reset_expansion_keeps_full_text_for_inline() {
+        let _lock = BLOCK_TEST_LOCK.lock().unwrap();
+        remember_block("full\nline\n".to_string(), Some(5));
+        toggle_expansion();
+        reset_expansion();
+        assert_eq!(expand_transcript("head\nnow"), "head\nnow");
+        assert_eq!(last_block_text().as_deref(), Some("full\nline\n"));
+        clear_block();
+    }
+
+    #[test]
+    fn toggle_and_expand_without_block_are_noops() {
+        let _lock = BLOCK_TEST_LOCK.lock().unwrap();
+        clear_block();
+        toggle_expansion();
+        reset_expansion();
+        assert_eq!(last_block_text(), None);
+        assert_eq!(expand_transcript("kept"), "kept");
+    }
 
     #[test]
     fn summarize_detects_denied() {

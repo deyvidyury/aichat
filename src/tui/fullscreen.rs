@@ -42,6 +42,13 @@ pub(crate) fn is_toggle_key(key: KeyEvent) -> bool {
         && matches!(key.code, KeyCode::Char('t') | KeyCode::Char('T'))
 }
 
+/// Ctrl+O expands the last tool block.
+pub(crate) fn is_expand_key(key: KeyEvent) -> bool {
+    key.kind == KeyEventKind::Press
+        && key.modifiers.contains(KeyModifiers::CONTROL)
+        && matches!(key.code, KeyCode::Char('o') | KeyCode::Char('O'))
+}
+
 /// Ask from a command task to hand the terminal back while it reads keys
 /// itself (the approval prompt).
 pub(crate) struct SuspendRequest {
@@ -186,6 +193,7 @@ impl ViewState {
         };
         let input = frame(editor, &left, &right, width);
         let (transcript, spinner) = sink::snapshot();
+        let transcript = crate::tui::block::expand_transcript(&transcript);
         Self {
             transcript: sanitize(&transcript),
             spinner,

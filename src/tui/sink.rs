@@ -51,6 +51,14 @@ pub(crate) fn set_suspended(suspended: bool) {
     }
 }
 
+/// Byte length of the captured transcript so far.
+pub(crate) fn transcript_len() -> usize {
+    STATE
+        .lock()
+        .map(|state| state.transcript.len())
+        .unwrap_or(0)
+}
+
 /// Everything captured so far and the active spinner line, if any.
 pub(crate) fn snapshot() -> (String, Option<String>) {
     STATE

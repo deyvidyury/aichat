@@ -3,7 +3,9 @@ use super::{run_repl_command, status_info, Repl};
 use crate::render::render_error;
 use crate::tool::exec::kill_all;
 use crate::tui::editor::EditorEvent;
-use crate::tui::fullscreen::{is_toggle_key, render, SuspendHub, TerminalSession, ViewState};
+use crate::tui::fullscreen::{
+    is_expand_key, is_toggle_key, render, SuspendHub, TerminalSession, ViewState,
+};
 use crate::tui::sink::{self, outln};
 use crate::tui::status::ScreenMode;
 
@@ -47,6 +49,7 @@ impl Repl {
     /// while fullscreen is active is captured into the transcript instead of
     /// going to the terminal.
     pub(super) async fn run_fullscreen(&mut self) -> Result<FullscreenExit> {
+        crate::tui::block::reset_expansion();
         sink::begin_capture();
         let result = self.fullscreen_loop().await;
         sink::end_capture();
@@ -88,6 +91,9 @@ impl Repl {
                         }
                         Event::Key(key) if is_toggle_key(key) => {
                             return Ok(FullscreenExit::Inline);
+                        }
+                        Event::Key(key) if is_expand_key(key) => {
+                            crate::tui::block::toggle_expansion();
                         }
                         Event::Key(key) => match key.code {
                             KeyCode::PageUp => scroll_back += page,
