@@ -2836,8 +2836,10 @@ mod tests {
 
     #[test]
     fn select_functions_respects_function_calling_off() {
-        let mut config = Config::default();
-        config.function_calling = false;
+        let config = Config {
+            function_calling: false,
+            ..Default::default()
+        };
         assert!(config.select_functions(&Role::default()).is_none());
     }
 }
