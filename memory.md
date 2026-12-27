@@ -1,9 +1,14 @@
 # Memory — M5 TUI híbrida (spec 0001), sessão 5
 
-Last updated: 2026-12-27 (pós-5.11; fila aprovada: 5.11 → 5.12 → 5.13)
+Last updated: 2026-12-27 (pós-5.12; fila aprovada: 5.11 → 5.12 → 5.13)
 
 ## What was built
 
+- **5.12** (`040dbb0`): `src/tui/welcome.rs` — `welcome_header(tty, state) -> Option<String>`
+  com mascote corvo ASCII (provisório), `Welcome to aichat <ver>`, dicas
+  `Ctrl+T fullscreen · Ctrl+O expand last tool · Esc interrupt` e `Type ".help"`. Suprimido
+  se `!tty` ou `state` tem `AGENT`/`RAG`. `Repl::run` trocou o banner antigo por
+  `outln!("{header}")`; `std::env` saiu do `repl/mod.rs`. 3 testes, 258 passed.
 - **5.11** (`371cf91`): `src/tui/todos.rs` (estado global `TodoItem`/`TodoStatus`,
   `replace`/`reset`/`take_dirty`/`snapshot`, `panel_lines(width)` escondido < 80 colunas,
   `print_inline`, máx. 8 linhas com `… +N more`, `fit_width` + `sanitize`). `todo_write`
@@ -70,6 +75,8 @@ Last updated: 2026-12-27 (pós-5.11; fila aprovada: 5.11 → 5.12 → 5.13)
   zera ao trocar/encerrar/limpar sessão. Painel fullscreen fica entre spinner e input,
   só ≥ 80 colunas; linhas sanitizadas antes do `Line::raw`.
 - Fila da sessão 5: 5.11 → 5.12 → 5.13 (5.10 adiada). Escolha do humano em 2026-12-27.
+- 5.12: boas vindas via `outln!` do sink (não `print!`); mascote ASCII simples, sem alinhar
+  colunas; banner antigo (sem corvo) substituído.
 
 ## Problems solved
 
@@ -90,17 +97,16 @@ Last updated: 2026-12-27 (pós-5.11; fila aprovada: 5.11 → 5.12 → 5.13)
 
 ## Current state
 
-- **HEAD `371cf91`** (5.11); `cargo test --all` 255 passed; clippy `-D warnings` e `cargo fmt --all --check` verdes.
-- M5: 5.1–5.9 e 5.11 ✅; **5.10, 5.12–5.15 ⬜**. Tablet continua com binário antigo.
-- Tela cheia/aprovação/Ctrl+O/painel de todos ainda não exercitados em terminal real.
+- **HEAD `040dbb0`** (5.12); `cargo test --all` 258 passed; clippy `-D warnings` e `cargo fmt --all --check` verdes.
+- M5: 5.1–5.9, 5.11 e 5.12 ✅; **5.10, 5.13–5.15 ⬜**. Tablet continua com binário antigo.
+- Tela cheia/aprovação/Ctrl+O/painel de todos/boas vindas ainda não exercitados em terminal real.
 
 ## Next session starts with
 
-1. `/remember restore` (se sessão nova). Fila aprovada desta sessão: **5.11 → 5.12 → 5.13**.
-2. Próxima: **5.12** (boas vindas com corvo e dicas; suprimido em agent/RAG/non TTY, classe B).
-   Depois 5.13 (varredura de sanitização).
-3. Ler `docs/specs/0001-hybrid-terminal-ui/index.md` AC-8 e § Build plan item 12.
-- 5.10 (shell ao vivo) ficou de fora da fila desta sessão; retomar quando 5.12/5.13 fecharem.
+1. `/remember restore` (se sessão nova). Fila aprovada desta sessão: **5.11 ✅ → 5.12 ✅ → 5.13**.
+2. Próxima: **5.13** (varredura de sanitização em todos os pontos de impressão + testes de pipe,
+   classe C; gate `security-review quick`). Ler AC-11/AC-13 e § Build plan item 13.
+- 5.10 (shell ao vivo) ficou de fora da fila desta sessão; retomar quando 5.13 fechar.
 
 ## Open questions
 
