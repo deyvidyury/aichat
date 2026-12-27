@@ -117,6 +117,27 @@ Rodar no tablet, em execução real, na ordem:
 5. **Não-TTY**: `echo '...' | aichat` com `auto` não pode pendurar esperando aprovação (degrada
    para `denied by user`).
 
+## Roteiro de teste (gate E do M5) — 5.15
+
+Rodado em 2026-12-27 no S12Plus (PTY real via tmux, viewport 100×30), binário novo instalado em
+`$PREFIX/bin/aichat`. Build nativo `cargo build --release` em 27m09s, exit 0, 11,070,424 bytes
+(`ratatui` 0.30.2 + `crossterm` 0.29 baixados e compilados no Termux — sem fallback).
+
+Resultados:
+
+1. **Boas vindas + status inline**: corvo, dicas e `deepseek:deepseek-chat · auto · … · inline`.
+2. **CPU em idle**: 0 ticks de CPU em 5s, inline e em tela cheia (`/proc/<pid>/stat`).
+3. **Ctrl+T**: alterna para tela cheia (`… · fullscreen`, input e status no rodapé) e volta.
+4. **Aprovação em tela cheia**: TUI suspende (sai do alternate screen), `⚙ shell: … [Shell]` com
+   `y/a/n` no terminal normal; `y` retoma o TUI com o transcript.
+5. **Shell ao vivo**: `for i in 1..7; do echo …; sleep 2; done` mostra as últimas linhas durante
+   a execução (tela cheia e inline) e o resumo `✓ shell (…, exit 0, 7 lines)` no fim.
+6. **Ctrl+O**: alterna o bloco completo (7 → 14 linhas do output) e recolhe.
+7. **Ctrl+C em `sleep 60`**: aborta (`Error: Aborted.`) e não deixa `sleep` órfão.
+
+> O `shell` tool rodou com `PREFIX` exportado no ambiente do tmux (como no app Termux);
+> `shell_interpreter` resolve `$PREFIX/bin/sh` na ausência de `$SHELL`.
+
 ## Alternativas descartadas: Claude Code / Copilot CLI no Termux
 
 Nenhum dos dois CLIs oficiais roda no Termux sem workaround: os dois distribuem binário nativo
