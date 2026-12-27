@@ -1,6 +1,6 @@
 # Progress Tracker — Harness de Agente
 
-Última atualização: 2026-12-27 (M5 aberto — spec 0001)
+Última atualização: 2026-12-27 (M5 fechado — spec 0001)
 
 ## Legenda
 
@@ -118,7 +118,7 @@
 | 4.7 | Docs build Termux + `adb push` + roteiro de teste                        | A      | ✅     |
 | 4.8 | Tablet: turno completo com DeepSeek real + tool                          | E      | ✅     |
 
-## M5 — TUI híbrida (spec 0001) 🔄
+## M5 — TUI híbrida (spec 0001) ✅
 
 | #    | Tarefa                                                                        | Classe | Status |
 | ---- | ----------------------------------------------------------------------------- | ------ | ------ |
@@ -165,6 +165,7 @@ Sessão = 3–5 tarefas. A fila é declarada e aprovada na abertura (Fluxo A), n
 | S16    | 4.1–4.4 | DeepSeek funcional |
 | S17    | 4.5–4.7 | docs e config |
 | S18    | 4.8 + Fluxo C do M4 | e2e no tablet ✅ |
+| M5     | 5.1–5.15 | TUI híbrida (spec 0001) fechada e verificada no tablet ✅ |
 
 ---
 

@@ -28,8 +28,8 @@ execução confiável e modos de permissão/aprovação. Alvo: Termux no tablet 
 
 ## Prioridades (ordem)
 
-> **Estado:** M1–M4 fechados. M5 em andamento (TUI híbrida, `docs/specs/0001-hybrid-terminal-ui/`):
-> 5.1–5.13 feitos; 5.14 (docs) e 5.15 (tablet) abertos. Acompanhe em `context/progress-tracker.md`.
+> **Estado:** M1–M5 fechados. M5 (TUI híbrida, `docs/specs/0001-hybrid-terminal-ui/`) fechou em
+> 2026-12-27 com 5.1–5.15 ✅. Acompanhe em `context/progress-tracker.md`.
 
 1. **Interrupt/kill.** ✅ (M1) Hoje Ctrl+C cancela o stream, mas não mata de forma confiável o
    processo filho de um tool em execução. Corrigir primeiro: handler de sinal que cancela o
@@ -37,10 +37,10 @@ execução confiável e modos de permissão/aprovação. Alvo: Termux no tablet 
 2. **Modos de permissão.** ✅ (M2) `ask` / `auto` / `yolo`, com prompt de aprovação antes de tool
    arriscado (filesystem, shell, rede). Sem isolamento real (sem Docker/namespaces no
    Android) — só aprovação, não sandbox.
-3. **TUI.** ✅ (M3) spinner por fase + render de tool call/result. 🔄 (M5, spec 0001) UI híbrida:
-   inline por padrão, tela cheia opcional com `ratatui` 0.30 (Ctrl+T), editor próprio sobre
-   `crossterm` (reedline removido), blocos de tool, shell ao vivo, `todo_write` + painel, boas
-   vindas, linha de status. Falta 5.14 (docs) e 5.15 (tablet).
+3. **TUI.** ✅ (M3 + M5, spec 0001) spinner por fase + render de tool call/result; depois UI
+   híbrida: inline por padrão, tela cheia opcional com `ratatui` 0.30 (Ctrl+T), editor próprio
+   sobre `crossterm` (reedline removido), blocos de tool, shell ao vivo, `todo_write` + painel,
+   boas vindas, linha de status. Verificada no tablet (5.15).
 4. **Agent loop real.** ✅ (M3) No aichat, "agente" = prompt + tools + docs; o loop multi-turn
    automático (chama tool, devolve resultado, repete até resolver) é raso. Implementar loop
    de verdade.
