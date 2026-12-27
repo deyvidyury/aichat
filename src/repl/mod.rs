@@ -16,11 +16,12 @@ use crate::tui::editor::{Editor, EditorEvent, History, KeybindingMode};
 use crate::tui::fullscreen::TuiState;
 use crate::tui::sink::{out, outln};
 use crate::tui::status::{current_cwd, print_status_line, ScreenMode, StatusInfo};
-use crate::utils::{abortable_run_with_spinner, dimmed_text, set_text, AbortSignal};
+use crate::utils::{
+    abortable_run_with_spinner, dimmed_text, set_text, AbortSignal, IS_STDOUT_TERMINAL,
+};
 
 use anyhow::{bail, Context, Result};
 use fancy_regex::Regex;
-use std::env;
 use std::sync::LazyLock;
 
 static REPL_COMMANDS: LazyLock<[ReplCommand; 36]> = LazyLock::new(|| {
@@ -204,16 +205,9 @@ impl Repl {
     }
 
     pub async fn run(&mut self) -> Result<()> {
-        if AssertState::False(StateFlags::AGENT | StateFlags::RAG)
-            .assert(self.config.read().state())
-        {
-            out!(
-                r#"Welcome to {} {}
-Type ".help" for additional help.
-"#,
-                env!("CARGO_CRATE_NAME"),
-                env!("CARGO_PKG_VERSION"),
-            )
+        let state = self.config.read().state();
+        if let Some(header) = crate::tui::welcome::welcome_header(*IS_STDOUT_TERMINAL, state) {
+            outln!("{header}");
         }
 
         loop {

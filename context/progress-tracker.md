@@ -134,7 +134,7 @@
 | 5.9  | Ctrl+O: expandir último bloco (inline reimprime; tela cheia alterna)            | B      | ✅     |
 | 5.10 | Shell ao vivo: ring buffer de 5 linhas no `exec.rs`, flush 50ms                | C      | ⬜     |
 | 5.11 | Tool `todo_write` + painel de todos (memória da sessão, ReadOnly)               | C      | ✅     |
-| 5.12 | Boas vindas com corvo provisório e dicas; suprimido em agent/RAG/non TTY      | B      | ⬜     |
+| 5.12 | Boas vindas com corvo provisório e dicas; suprimido em agent/RAG/non TTY      | B      | ✅     |
 | 5.13 | Varredura de sanitização em todos os pontos de impressão + testes de pipe     | C      | ⬜     |
 | 5.14 | Docs: `context/ui-*.md`, `architecture.md`, `AGENTS.md`                       | A      | ⬜     |
 | 5.15 | Verificação no tablet: build release, tmux, CPU idle, tela cheia, aprovação   | E      | ⬜     |
