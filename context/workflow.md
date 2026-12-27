@@ -100,6 +100,8 @@ B8. Ler o próprio diff (git diff) com olho de revisor. 30 segundos, não skill.
 
 B9. Commit "M<n>: <verbo no imperativo>" + tarefa ✅ no tracker.
     Um commit por tarefa. Se a sessão acabar aqui, nada fica pela metade.
+    Logo em seguida: `/remember save` → commit "M<n>: save memory" (só `memory.md`).
+    Fazer sempre, mesmo com a fila no meio.
 
 B10. Próxima tarefa da fila — ou encerrar a sessão. Nunca no meio de B3–B6.
 ```

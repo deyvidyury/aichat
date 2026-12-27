@@ -40,7 +40,7 @@
 
 | #   | Tarefa                                                            | Classe | Status |
 | --- | ----------------------------------------------------------------- | ------ | ------ |
-| 0.1 | `memory.md` no `.git/info/exclude` (estado de sessão, não commit)  | A      | ✅     |
+| 0.1 | `memory.md` rastreado no git (commit `M<n>: save memory` por tarefa)  | A      | ✅     |
 | 0.2 | `context/workflow.md` registrado em `AGENTS.md` § Fluxo            | A      | ✅     |
 | 0.3 | Baseline clippy 1.100 limpa (`-D warnings` verde)                  | A      | ✅     |
 

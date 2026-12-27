@@ -78,13 +78,14 @@ completo). Antes de codar qualquer tarefa:
 1. `/remember restore` → se não houver `memory.md`, partir de `context/progress-tracker.md`.
 2. Declarar a fila da sessão (3–5 tarefas) e **esperar aprovação**.
 3. Por tarefa: critério de aceite → implementação + teste no mesmo commit → verificação
-   delegada → gate da classe (A–E) → commit `M<n>: ...` → marcar ✅ no tracker.
+   delegada → gate da classe (A–E) → commit `M<n>: ...` → marcar ✅ no tracker →
+   `/remember save` → commit `M<n>: save memory` (só o `memory.md`).
 4. Fechar cada tarefa verde. Nunca atravessar `B3–B6` (implementar/testar) no fim da sessão.
 
 Nada de tarefa sem teste, nada de duas tarefas no mesmo commit, nada de `review` por tarefa.
 
 **Uma tarefa por vez, sempre.** Focar numa única tarefa até fechá-la verde (commit + ✅ no
-tracker) antes de começar a próxima. A fila da sessão lista o que *pode* ser feito, não um lote
+tracker + `/remember save` commitado) antes de começar a próxima. A fila da sessão lista o que *pode* ser feito, não um lote
 para paralelizar; mesmo que duas tarefas pareçam pequenas, faz uma, fecha, só então passa à outra.
 
 ## Skills e gates de processo
@@ -104,7 +105,7 @@ lista de "não usar" está no fim da seção.
 | `background-processes` | M1 e M4, quando um processo morrer com exit 137 / signal 9, ou ao spawnar muitos filhos no Android | Android 12+ mata processos-filho em segundo plano (phantom process limit ~32 no sistema todo); não é bug do nosso kill |
 | `property-based-testing` | Opcional, só na matriz `decide(mode, class, allowlist)` do M2 | Propriedade sobre domínio inteiro (nunca Allow fora da política); exige `proptest` — decidir com `ponytail` antes |
 | `recover` | Quando interrupt/kill ou o gate de permissão se comportarem diferente no tablet do que no Windows | Diagnostica o modo de falha (pontual / sessão poluída / fundação errada) antes de remendar `cfg` e sinais |
-| `remember` | Fim de cada sessão de marco (`/remember save` → `memory.md`) | O trabalho atravessa semanas e quatro marcos; o tracker sozinho não guarda o "porquê" da última decisão |
+| `remember` | Fim de **cada tarefa** (`/remember save` → commit do `memory.md`) e de sessão | O trabalho atravessa semanas e quatro marcos; o tracker sozinho não guarda o "porquê" da última decisão |
 | `architect` | Antes de mudar escopo de marco, reabrir decisão fechada ou iniciar marco novo | As decisões de `context/` são caras de refazer; planejar antes evita retrabalho de sinal/permissão |
 | `find-skills` | Quando faltar skill para o domínio (ver "Sistemas embarcados" abaixo) | Evita improvisar regra de plataforma sem base |
 
