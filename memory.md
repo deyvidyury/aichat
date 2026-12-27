@@ -1,9 +1,20 @@
 # Memory — M5 TUI híbrida (spec 0001), sessão 5
 
-Last updated: 2026-12-27 (pós-5.12; fila aprovada: 5.11 → 5.12 → 5.13)
+Last updated: 2026-12-27 (pós-5.13; fila 5.11 → 5.12 → 5.13 concluída)
 
 ## What was built
 
+- **5.13** (`63d232f`): sanitização antes da cor em todos os pontos de impressão —
+  `tui/block.rs` (`tool_call_line` nome+args antes de truncar; `summarize_tool_result`
+  meta de erro + `output_text`; `tool_result_lines` nome), `tool/permission.rs`
+  (`approval_prompt_text` nome+args antes de truncar), `utils/spinner.rs`
+  (`format_spinner_line` sanitiza e achata `\n`/`\t`), `render/mod.rs` (`render_error`),
+  `render/stream.rs` (`raw_stream` e `markdown_stream_inner` sanitizam `SseEvent::Text`),
+  `config/mod.rs` (`print_markdown` sanitiza antes do render/pipe), `main.rs`
+  (`shell_execute` comando colorido e saída pipe). `tui/sink.rs`: `TEST_LOCK` virou
+  `pub(crate) mod tests_support` com `tokio::sync::Mutex` (sync tests usam
+  `blocking_lock()`, async usam `.lock().await`) para testes de captura entre módulos.
+  10 testes novos, 268 passed.
 - **5.12** (`040dbb0`): `src/tui/welcome.rs` — `welcome_header(tty, state) -> Option<String>`
   com mascote corvo ASCII (provisório), `Welcome to aichat <ver>`, dicas
   `Ctrl+T fullscreen · Ctrl+O expand last tool · Esc interrupt` e `Type ".help"`. Suprimido
@@ -77,11 +88,20 @@ Last updated: 2026-12-27 (pós-5.12; fila aprovada: 5.11 → 5.12 → 5.13)
 - Fila da sessão 5: 5.11 → 5.12 → 5.13 (5.10 adiada). Escolha do humano em 2026-12-27.
 - 5.12: boas vindas via `outln!` do sink (não `print!`); mascote ASCII simples, sem alinhar
   colunas; banner antigo (sem corvo) substituído.
+- 5.13: sanitizador aplicado **antes** de `dimmed_text`/`color_text`, nunca depois (preserva a
+  cor do render); a sanitização do transcript no fullscreen continua por cima (cores não são
+  preservadas na tela cheia por decisão do 5.7b).
 
 ## Problems solved
 
 - clippy `await_holding_lock` em testes de `todos`: `todo_write` é sync → testes síncronos;
   o de `dispatch` não segura o lock.
+- Testes de captura do sink em módulos diferentes precisam do mesmo lock; `TEST_LOCK` foi
+  movido para `sink::tests_support` com `tokio::sync::Mutex` (evita o lint de guard sincrono
+  através de `.await`).
+- `pretty_error` prefixa `"Error: "`; testes de `render_error` precisam esperar esse prefixo.
+- `color_text`/`dimmed_text` em pipe não aplicam ANSI (`NO_COLOR = !IS_STDOUT_TERMINAL`), então
+  testes de pipe podem comparar texto plano quando `!IS_STDOUT_TERMINAL`.
 
 - `Paragraph::line_count` é unstable em ratatui 0.30 → wrap manual (`wrap_rows`) antes do draw.
 - Testes com `TestBackend`: `trim_end()` remove o espaço de `"> "`; `status_line` com width 10
@@ -97,16 +117,18 @@ Last updated: 2026-12-27 (pós-5.12; fila aprovada: 5.11 → 5.12 → 5.13)
 
 ## Current state
 
-- **HEAD `040dbb0`** (5.12); `cargo test --all` 258 passed; clippy `-D warnings` e `cargo fmt --all --check` verdes.
-- M5: 5.1–5.9, 5.11 e 5.12 ✅; **5.10, 5.13–5.15 ⬜**. Tablet continua com binário antigo.
-- Tela cheia/aprovação/Ctrl+O/painel de todos/boas vindas ainda não exercitados em terminal real.
+- **HEAD `63d232f`** (5.13); `cargo test --all` 268 passed; clippy `-D warnings` e `cargo fmt --all --check` verdes.
+- M5: 5.1–5.9, 5.11, 5.12 e 5.13 ✅; **5.10, 5.14, 5.15 ⬜**. Tablet continua com binário antigo.
+- Tela cheia/aprovação/Ctrl+O/painel de todos/boas vindas/stream sanitizado ainda não
+  exercitados em terminal real.
 
 ## Next session starts with
 
-1. `/remember restore` (se sessão nova). Fila aprovada desta sessão: **5.11 ✅ → 5.12 ✅ → 5.13**.
-2. Próxima: **5.13** (varredura de sanitização em todos os pontos de impressão + testes de pipe,
-   classe C; gate `security-review quick`). Ler AC-11/AC-13 e § Build plan item 13.
-- 5.10 (shell ao vivo) ficou de fora da fila desta sessão; retomar quando 5.13 fechar.
+1. `/remember restore` (se sessão nova). Fila da sessão 5 concluída (5.11 ✅, 5.12 ✅, 5.13 ✅).
+2. Declarar fila nova e aguardar aprovação: **5.10** (shell ao vivo, classe C, ring buffer de
+   5 linhas no `exec.rs`, flush 50ms; gates `safe-process-signals` + `rust-testing` +
+   `security-review quick`) → **5.14** (docs, classe A) → **5.15** (tablet, classe E).
+3. Ler `docs/specs/0001-hybrid-terminal-ui/index.md` AC-7 e § Build plan item 10.
 
 ## Open questions
 
