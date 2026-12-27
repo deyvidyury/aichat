@@ -19,6 +19,8 @@ use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::{Frame, Terminal};
 use std::io::{self, Stdout};
+use std::sync::{LazyLock, Mutex};
+use tokio::sync::{mpsc, oneshot};
 
 /// Screen state owned by the REPL.
 pub(crate) struct TuiState {
@@ -38,6 +40,73 @@ pub(crate) fn is_toggle_key(key: KeyEvent) -> bool {
     key.kind == KeyEventKind::Press
         && key.modifiers.contains(KeyModifiers::CONTROL)
         && matches!(key.code, KeyCode::Char('t') | KeyCode::Char('T'))
+}
+
+/// Ask from a command task to hand the terminal back while it reads keys
+/// itself (the approval prompt).
+pub(crate) struct SuspendRequest {
+    pub(crate) suspended: oneshot::Sender<()>,
+    pub(crate) resumed: oneshot::Receiver<()>,
+}
+
+static SUSPEND_TX: LazyLock<Mutex<Option<mpsc::UnboundedSender<SuspendRequest>>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+/// Keeps the fullscreen UI paused until dropped.
+pub(crate) struct Paused {
+    _resumed: Option<oneshot::Sender<()>>,
+}
+
+impl Paused {
+    fn inactive() -> Self {
+        Self { _resumed: None }
+    }
+}
+
+/// Asks the fullscreen UI to leave the terminal to the caller; returns
+/// immediately when no fullscreen UI is attached (inline mode). Drop resumes.
+pub(crate) async fn pause() -> Paused {
+    let request = SUSPEND_TX.lock().ok().and_then(|tx| tx.clone()).map(|tx| {
+        let (suspended_tx, suspended_rx) = oneshot::channel();
+        let (resumed_tx, resumed_rx) = oneshot::channel();
+        let sent = tx
+            .send(SuspendRequest {
+                suspended: suspended_tx,
+                resumed: resumed_rx,
+            })
+            .is_ok();
+        (sent, suspended_rx, resumed_tx)
+    });
+    match request {
+        Some((true, suspended_rx, resumed_tx)) => {
+            let _ = suspended_rx.await;
+            Paused {
+                _resumed: Some(resumed_tx),
+            }
+        }
+        _ => Paused::inactive(),
+    }
+}
+
+/// Connected to the UI loop while fullscreen is active; detaches on drop.
+pub(crate) struct SuspendHub;
+
+impl SuspendHub {
+    pub(crate) fn attach() -> (Self, mpsc::UnboundedReceiver<SuspendRequest>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        if let Ok(mut slot) = SUSPEND_TX.lock() {
+            *slot = Some(tx);
+        }
+        (Self, rx)
+    }
+}
+
+impl Drop for SuspendHub {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = SUSPEND_TX.lock() {
+            *slot = None;
+        }
+    }
 }
 
 /// Alternate-screen session for the fullscreen UI. Entering turns raw mode
@@ -332,5 +401,32 @@ mod tests {
             .map(|i| format!("line {i}"))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    static SUSPEND_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    #[tokio::test]
+    async fn pause_without_fullscreen_returns_immediately() {
+        let _lock = SUSPEND_TEST_LOCK.lock().await;
+        let paused = pause().await;
+        drop(paused);
+    }
+
+    #[tokio::test]
+    async fn pause_handshakes_with_the_attached_ui() {
+        let _lock = SUSPEND_TEST_LOCK.lock().await;
+        let (_hub, mut rx) = SuspendHub::attach();
+        let waiter = tokio::spawn(async { pause().await });
+        let request = rx.recv().await.expect("suspend request");
+        let _ = request.suspended.send(());
+        let paused = tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
+            .await
+            .expect("pause must return after the UI suspends")
+            .unwrap();
+        drop(paused);
+        // The resumed channel only wakes the UI; a closed sender is a wake too.
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), request.resumed)
+            .await
+            .expect("dropping Paused must wake the UI");
     }
 }

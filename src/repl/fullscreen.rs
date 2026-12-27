@@ -3,7 +3,7 @@ use super::{run_repl_command, status_info, Repl};
 use crate::render::render_error;
 use crate::tool::exec::kill_all;
 use crate::tui::editor::EditorEvent;
-use crate::tui::fullscreen::{is_toggle_key, render, TerminalSession, ViewState};
+use crate::tui::fullscreen::{is_toggle_key, render, SuspendHub, TerminalSession, ViewState};
 use crate::tui::sink::{self, outln};
 use crate::tui::status::ScreenMode;
 
@@ -25,27 +25,54 @@ fn is_abort_key(key: KeyEvent) -> bool {
             || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL)))
 }
 
+/// Output goes straight to the terminal while a suspended fullscreen UI waits
+/// for the approval prompt; dropping restores capture.
+struct SuspendGuard;
+
+impl SuspendGuard {
+    fn new() -> Self {
+        sink::set_suspended(true);
+        Self
+    }
+}
+
+impl Drop for SuspendGuard {
+    fn drop(&mut self) {
+        sink::set_suspended(false);
+    }
+}
+
 impl Repl {
     /// Runs the fullscreen UI until the user leaves it. All output produced
     /// while fullscreen is active is captured into the transcript instead of
     /// going to the terminal.
     pub(super) async fn run_fullscreen(&mut self) -> Result<FullscreenExit> {
-        let mut session = TerminalSession::enter()?;
         sink::begin_capture();
-        let result = self.fullscreen_loop(&mut session).await;
+        let result = self.fullscreen_loop().await;
         sink::end_capture();
-        drop(session);
         result
     }
 
-    async fn fullscreen_loop(&mut self, session: &mut TerminalSession) -> Result<FullscreenExit> {
+    async fn fullscreen_loop(&mut self) -> Result<FullscreenExit> {
+        let (_hub, mut suspend_rx) = SuspendHub::attach();
+        let mut session = TerminalSession::enter()?;
         let mut events = EventStream::new();
         let (done_tx, mut done_rx) = mpsc::unbounded_channel::<Result<bool>>();
         let mut running = false;
         let mut scroll_back = 0usize;
         loop {
-            let page = self.draw_fullscreen(session, &mut scroll_back)?;
+            let page = self.draw_fullscreen(&mut session, &mut scroll_back)?;
             tokio::select! {
+                Some(request) = suspend_rx.recv() => {
+                    drop(events);
+                    drop(session);
+                    let suspender = SuspendGuard::new();
+                    let _ = request.suspended.send(());
+                    let _ = request.resumed.await;
+                    drop(suspender);
+                    session = TerminalSession::enter()?;
+                    events = EventStream::new();
+                }
                 maybe_event = events.next() => {
                     let event = match maybe_event {
                         Some(Ok(event)) => event,

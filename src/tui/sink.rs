@@ -6,6 +6,7 @@ use tokio::sync::Notify;
 #[derive(Default)]
 struct State {
     capture: bool,
+    suspended: bool,
     transcript: String,
     spinner: Option<String>,
 }
@@ -14,8 +15,13 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::defaul
 static REDRAW: LazyLock<Notify> = LazyLock::new(Notify::new);
 
 /// True while output is being captured into the fullscreen transcript.
+/// False while the fullscreen UI is suspended (approval prompt talks to the
+/// terminal directly).
 pub(crate) fn capturing() -> bool {
-    STATE.lock().map(|state| state.capture).unwrap_or(false)
+    STATE
+        .lock()
+        .map(|state| state.capture && !state.suspended)
+        .unwrap_or(false)
 }
 
 /// Sends everything written through `out!`, `outln!` and `errln!` to the
@@ -23,6 +29,7 @@ pub(crate) fn capturing() -> bool {
 pub(crate) fn begin_capture() {
     if let Ok(mut state) = STATE.lock() {
         state.capture = true;
+        state.suspended = false;
         state.transcript.clear();
     }
     redraw().notify_one();
@@ -31,7 +38,16 @@ pub(crate) fn begin_capture() {
 pub(crate) fn end_capture() {
     if let Ok(mut state) = STATE.lock() {
         state.capture = false;
+        state.suspended = false;
         state.spinner = None;
+    }
+}
+
+/// While suspended the terminal belongs to whoever asked for it: output goes
+/// straight to the terminal and the transcript is kept as is.
+pub(crate) fn set_suspended(suspended: bool) {
+    if let Ok(mut state) = STATE.lock() {
+        state.suspended = suspended;
     }
 }
 
@@ -161,6 +177,19 @@ mod tests {
         assert_eq!(snapshot().1.as_deref(), Some("⠋ Waiting 0s"));
         set_spinner(None);
         assert_eq!(snapshot().1, None);
+    }
+
+    #[test]
+    fn suspending_pauses_capture_and_keeps_the_transcript() {
+        let _lock = TEST_LOCK.lock().unwrap();
+        let _capture = Capture::start();
+        out!("kept");
+        set_suspended(true);
+        assert!(!capturing());
+        set_suspended(false);
+        assert!(capturing());
+        let (transcript, _) = snapshot();
+        assert_eq!(transcript, "kept");
     }
 
     #[tokio::test]

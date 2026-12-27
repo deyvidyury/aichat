@@ -195,7 +195,8 @@ impl ToolCall {
         let json_data = self.normalize_arguments()?;
         let class = classify(&self.name);
         print_tool_call(&self.name, &json_data.to_string(), class);
-        let decision = resolve_permission(config, &self.name, &json_data.to_string(), class)?;
+        let decision =
+            resolve_permission(config, &self.name, &json_data.to_string(), class).await?;
         if decision == Decision::Deny {
             return Ok(json!({"error": "denied by user"}));
         }
@@ -309,7 +310,7 @@ fn non_tty_deny_message(name: &str) -> String {
     )
 }
 
-fn resolve_permission(
+async fn resolve_permission(
     config: &GlobalConfig,
     name: &str,
     args: &str,
@@ -324,8 +325,15 @@ fn resolve_permission(
     };
     match decide(mode, class, allowlisted) {
         Decision::Ask if *IS_STDOUT_TERMINAL => {
-            let mut config = config.write();
-            prompt_approval(name, args, class, &mut config.approval_allowlist)
+            // A fullscreen UI hands the terminal back (alternate screen off,
+            // raw off) while the prompt reads keys; inline is a no-op.
+            let paused = crate::tui::fullscreen::pause().await;
+            let decision = {
+                let mut config = config.write();
+                prompt_approval(name, args, class, &mut config.approval_allowlist)
+            };
+            drop(paused);
+            decision
         }
         Decision::Ask => {
             errln!("{}", non_tty_deny_message(name));
