@@ -173,6 +173,8 @@ pub(crate) struct ViewState {
     pub(crate) cursor_row: usize,
     pub(crate) cursor_col: usize,
     pub(crate) status: Option<String>,
+    /// Fixed todos panel rows; empty hides the panel.
+    pub(crate) todos: Vec<String>,
     /// Lines scrolled up from the bottom of the transcript (0 follows the tail).
     pub(crate) scroll_back: usize,
     /// Transcript rows of the last draw; the step for PageUp/PageDown.
@@ -201,6 +203,7 @@ impl ViewState {
             cursor_row: input.cursor_row,
             cursor_col: input.cursor_col,
             status: status_line(info, width, true).map(|line| sanitize(&line)),
+            todos: crate::tui::todos::panel_lines(width),
             scroll_back,
             transcript_height: 0,
         }
@@ -210,20 +213,29 @@ impl ViewState {
 struct Heights {
     transcript: usize,
     spinner: usize,
+    todos: usize,
     input: usize,
     status: usize,
 }
 
-fn layout_heights(height: usize, input_rows: usize, has_spinner: bool) -> Heights {
+fn layout_heights(
+    height: usize,
+    input_rows: usize,
+    has_spinner: bool,
+    todo_rows: usize,
+) -> Heights {
     let status = usize::from(height > 0);
     let mut rest = height - status;
     let input = input_rows.min(rest);
     rest -= input;
     let spinner = usize::from(has_spinner && rest > 0);
     rest -= spinner;
+    let todos = todo_rows.min(rest);
+    rest -= todos;
     Heights {
         transcript: rest,
         spinner,
+        todos,
         input,
         status,
     }
@@ -258,6 +270,7 @@ pub(crate) fn render(frame: &mut Frame, view: &mut ViewState) {
         area.height as usize,
         view.input_rows.len(),
         view.spinner.is_some(),
+        view.todos.len(),
     );
     view.transcript_height = heights.transcript;
 
@@ -279,6 +292,12 @@ pub(crate) fn render(frame: &mut Frame, view: &mut ViewState) {
         frame.render_widget(Line::raw(view.spinner.as_deref().unwrap_or_default()), rect);
         y += 1;
     }
+    for i in 0..heights.todos {
+        let row = view.todos.get(i).map(String::as_str).unwrap_or("");
+        let rect = Rect::new(area.x, y + i as u16, area.width, 1);
+        frame.render_widget(Line::raw(row), rect);
+    }
+    y += heights.todos as u16;
     for i in 0..heights.input {
         let row = view.input_rows.get(i).map(String::as_str).unwrap_or("");
         let rect = Rect::new(area.x, y + i as u16, area.width, 1);
@@ -309,6 +328,7 @@ mod tests {
             cursor_row: 0,
             cursor_col: 0,
             status: Some("deepseek-chat · auto".to_string()),
+            todos: Vec::new(),
             scroll_back: 0,
             transcript_height: 0,
         }
@@ -385,6 +405,36 @@ mod tests {
         assert_eq!(rows[3], "⠋ Waiting for model 0s");
         assert_eq!(rows[4], ">");
         assert_eq!(rows[5], "deepseek-chat · auto");
+    }
+
+    #[test]
+    fn render_shows_todos_panel_above_input() {
+        let mut state = view("answer", &["> "]);
+        state.todos = vec![
+            "todos (1/2 done)".to_string(),
+            "  ✓ read spec".to_string(),
+            "  · run tests".to_string(),
+        ];
+        let rows = draw(&mut state, 40, 8);
+        assert_eq!(state.transcript_height, 3);
+        assert_eq!(rows[0], "answer");
+        assert_eq!(rows[3], "todos (1/2 done)");
+        assert_eq!(rows[4], "  ✓ read spec");
+        assert_eq!(rows[5], "  · run tests");
+        assert_eq!(rows[6], ">");
+        assert_eq!(rows[7], "deepseek-chat · auto");
+    }
+
+    #[test]
+    fn render_clamps_todos_panel_to_free_rows() {
+        let mut state = view("", &["> "]);
+        state.todos = vec!["todos".to_string(); 10];
+        let rows = draw(&mut state, 40, 5);
+        assert_eq!(state.transcript_height, 0);
+        assert_eq!(rows[0], "todos");
+        assert_eq!(rows[2], "todos");
+        assert_eq!(rows[3], ">");
+        assert_eq!(rows[4], "deepseek-chat · auto");
     }
 
     #[test]

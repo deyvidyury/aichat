@@ -4,3 +4,4 @@ pub(crate) mod fullscreen;
 pub(crate) mod sanitize;
 pub(crate) mod sink;
 pub(crate) mod status;
+pub(crate) mod todos;

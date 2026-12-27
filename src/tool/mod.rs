@@ -85,6 +85,10 @@ const BUILTIN_TOOLS: &[ToolSpec] = &[
         name: "http_fetch",
         class: RiskClass::Network,
     },
+    ToolSpec {
+        name: "todo_write",
+        class: RiskClass::ReadOnly,
+    },
 ];
 
 pub(crate) fn classify(name: &str) -> RiskClass {
@@ -149,6 +153,15 @@ mod tests {
         assert_eq!(classify("fs_rm"), RiskClass::Mutating);
         assert_eq!(classify("shell"), RiskClass::Shell);
         assert_eq!(classify("http_fetch"), RiskClass::Network);
+        assert_eq!(classify("todo_write"), RiskClass::ReadOnly);
+    }
+
+    #[test]
+    fn auto_mode_allows_todo_write_and_ask_prompts() {
+        use crate::tool::permission::{decide, ApprovalMode, Decision};
+        let class = classify("todo_write");
+        assert_eq!(decide(ApprovalMode::Auto, class, false), Decision::Allow);
+        assert_eq!(decide(ApprovalMode::Ask, class, false), Decision::Ask);
     }
 
     #[test]

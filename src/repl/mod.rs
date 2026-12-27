@@ -373,6 +373,7 @@ pub async fn run_repl_command(
             },
             ".session" => {
                 config.write().use_session(args)?;
+                crate::tui::todos::reset();
                 Config::maybe_autoname_session(config.clone());
             }
             ".rag" => {
@@ -402,6 +403,7 @@ pub async fn run_repl_command(
                             .await;
                     config.write().agent_variables = None;
                     ret?;
+                    crate::tui::todos::reset();
                 }
                 None => {
                     outln!(r#"Usage: .agent <agent-name> [session-name] [key=value]..."#)
@@ -486,6 +488,7 @@ pub async fn run_repl_command(
             ".empty" => match args {
                 Some("session") => {
                     config.write().empty_session()?;
+                    crate::tui::todos::reset();
                 }
                 _ => {
                     outln!(r#"Usage: .empty session"#)
@@ -612,6 +615,7 @@ pub async fn run_repl_command(
                     } else {
                         config.write().exit_session()?;
                     }
+                    crate::tui::todos::reset();
                 }
                 Some("rag") => {
                     config.write().exit_rag()?;

@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::function::{FunctionDeclaration, JsonSchema};
 use crate::tool::exec::run_child_capture;
+use crate::tui::todos::{TodoItem, TodoStatus};
 use crate::utils::{resolve_home_dir, safe_join_path};
 
 /// Static JSON declarations of the built-in tools. These are exposed to the
@@ -107,6 +108,29 @@ static DECLARATIONS: LazyLock<Vec<FunctionDeclaration>> = LazyLock::new(|| {
                 &["url"],
             ),
         ),
+        decl(
+            "todo_write",
+            "Replace the session todo list. Pass the complete list of tasks; each item has content and a status of pending, in_progress or done.",
+            object_param(
+                &[(
+                    "todos",
+                    array_param(
+                        "Complete list of todos.",
+                        object_param(
+                            &[
+                                ("content", string_param("Todo text.")),
+                                (
+                                    "status",
+                                    enum_param("Todo status.", &["pending", "in_progress", "done"]),
+                                ),
+                            ],
+                            &["content", "status"],
+                        ),
+                    ),
+                )],
+                &["todos"],
+            ),
+        ),
     ]
 });
 
@@ -139,8 +163,48 @@ pub(crate) async fn dispatch(name: &str, args: &Value) -> Option<Result<Value>> 
         "fs_rm" => Some(fs_rm(args).await),
         "shell" => Some(shell(args).await),
         "http_fetch" => Some(http_fetch(args).await),
+        "todo_write" => Some(Ok(todo_write(args))),
         _ => None,
     }
+}
+
+fn todo_write(args: &Value) -> Value {
+    match parse_todos(args) {
+        Ok(todos) => {
+            let count = todos.len();
+            crate::tui::todos::replace(todos);
+            json!({ "ok": true, "count": count })
+        }
+        Err(err) => json!({ "error": format!("todo_write: {err}") }),
+    }
+}
+
+fn parse_todos(args: &Value) -> std::result::Result<Vec<TodoItem>, String> {
+    let list = args
+        .get("todos")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "expected a 'todos' array".to_string())?;
+    list.iter()
+        .enumerate()
+        .map(|(idx, item)| {
+            let content = item
+                .get("content")
+                .and_then(Value::as_str)
+                .filter(|content| !content.trim().is_empty())
+                .ok_or_else(|| format!("item {idx} needs a non-empty string 'content'"))?;
+            let status = item
+                .get("status")
+                .and_then(Value::as_str)
+                .and_then(TodoStatus::parse)
+                .ok_or_else(|| {
+                    format!("item {idx} needs a status of pending, in_progress or done")
+                })?;
+            Ok(TodoItem {
+                content: content.to_string(),
+                status,
+            })
+        })
+        .collect()
 }
 
 async fn fs_read(args: &Value) -> Result<Value> {
@@ -639,6 +703,32 @@ fn integer_param(description: &str) -> JsonSchema {
     scalar("integer", description)
 }
 
+fn array_param(description: &str, items: JsonSchema) -> JsonSchema {
+    JsonSchema {
+        type_value: Some("array".to_string()),
+        description: Some(description.to_string()),
+        properties: None,
+        items: Some(Box::new(items)),
+        any_of: None,
+        enum_value: None,
+        default: None,
+        required: None,
+    }
+}
+
+fn enum_param(description: &str, values: &[&str]) -> JsonSchema {
+    JsonSchema {
+        type_value: Some("string".to_string()),
+        description: Some(description.to_string()),
+        properties: None,
+        items: None,
+        any_of: None,
+        enum_value: Some(values.iter().map(|v| v.to_string()).collect()),
+        default: None,
+        required: None,
+    }
+}
+
 fn scalar(type_value: &str, description: &str) -> JsonSchema {
     JsonSchema {
         type_value: Some(type_value.to_string()),
@@ -701,7 +791,7 @@ mod tests {
 
     #[test]
     fn declarations_are_well_formed() {
-        assert_eq!(declarations().len(), 9);
+        assert_eq!(declarations().len(), 10);
         for decl in declarations() {
             assert!(
                 !decl.description.is_empty(),
@@ -1274,5 +1364,62 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result.as_str().unwrap(), "a".repeat(10).as_str());
+    }
+
+    #[test]
+    fn todo_write_replaces_the_list_and_reports_count() {
+        use crate::tui::todos;
+        let _lock = todos::TEST_LOCK.lock().unwrap();
+        todos::reset();
+        let args = json!({ "todos": [
+            { "content": "read spec", "status": "done" },
+            { "content": "write code", "status": "in_progress" },
+            { "content": "run tests", "status": "pending" },
+        ] });
+        let result = todo_write(&args);
+        assert_eq!(result, json!({ "ok": true, "count": 3 }));
+        let items = todos::snapshot();
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[1].content, "write code");
+        assert_eq!(items[1].status, TodoStatus::InProgress);
+        assert!(todos::take_dirty(), "first write changes the list");
+
+        let result = todo_write(&args);
+        assert_eq!(result, json!({ "ok": true, "count": 3 }));
+        assert!(!todos::take_dirty(), "same list is not a change");
+
+        let result = todo_write(&json!({ "todos": [] }));
+        assert_eq!(result, json!({ "ok": true, "count": 0 }));
+        assert!(todos::snapshot().is_empty());
+        todos::reset();
+    }
+
+    #[test]
+    fn todo_write_rejects_invalid_items_without_touching_the_list() {
+        use crate::tui::todos;
+        let _lock = todos::TEST_LOCK.lock().unwrap();
+        todos::reset();
+        let bad_status = todo_write(&json!({ "todos": [{ "content": "x", "status": "blocked" }] }));
+        assert!(bad_status["error"]
+            .as_str()
+            .unwrap()
+            .contains("item 0 needs a status"));
+        let empty_content =
+            todo_write(&json!({ "todos": [{ "content": "  ", "status": "done" }] }));
+        assert!(empty_content["error"].as_str().unwrap().contains("content"));
+        let missing_list = todo_write(&json!({}));
+        assert!(missing_list["error"].as_str().unwrap().contains("todos"));
+        assert!(todos::snapshot().is_empty());
+        assert!(!todos::take_dirty());
+    }
+
+    #[tokio::test]
+    async fn dispatch_routes_todo_write_and_returns_json_errors() {
+        let args = json!({ "todos": [{ "content": "x", "status": "blocked" }] });
+        let result = dispatch("todo_write", &args).await.unwrap().unwrap();
+        assert!(result["error"]
+            .as_str()
+            .unwrap()
+            .contains("item 0 needs a status"));
     }
 }

@@ -264,11 +264,16 @@ fn full_output_text(output: &Value) -> String {
 
 /// Prints the status line for a tool result after it runs (TTY only).
 pub(crate) fn print_tool_result(name: &str, output: &Value, duration: Duration) {
+    let todo_changed = name == "todo_write" && crate::tui::todos::take_dirty();
     let Some(lines) = tool_result_lines(name, output, duration, *IS_STDOUT_TERMINAL) else {
         return;
     };
     for line in lines {
         outln!("{line}");
+    }
+    // Fullscreen draws the fixed panel instead of a transcript block.
+    if todo_changed && !sink::capturing() {
+        crate::tui::todos::print_inline();
     }
     let end_offset = sink::capturing().then(sink::transcript_len);
     remember_block(full_output_text(output), end_offset);
