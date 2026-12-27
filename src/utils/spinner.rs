@@ -5,37 +5,52 @@ use crossterm::{cursor, queue, style, terminal};
 use std::{
     future::Future,
     io::{stdout, Write},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     sync::{
         mpsc::{self, UnboundedReceiver},
         oneshot,
     },
-    time::interval,
+    time::{interval, MissedTickBehavior},
 };
 
+const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// One frame per 80 ms while a phase is active.
+const FRAME_INTERVAL: Duration = Duration::from_millis(80);
+
+fn format_spinner_line(index: usize, message: &str, elapsed: Duration) -> String {
+    if message.is_empty() {
+        return String::new();
+    }
+    let frame = SPINNER_FRAMES[index % SPINNER_FRAMES.len()];
+    format!("{frame} {message} {}s", elapsed.as_secs())
+}
+
 #[derive(Debug, Default)]
-pub struct SpinnerInner {
+struct SpinnerInner {
     index: usize,
     message: String,
+    started: Option<Instant>,
 }
 
 impl SpinnerInner {
-    const DATA: [&'static str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-
     fn step(&mut self) -> Result<()> {
         if !*IS_STDOUT_TERMINAL || self.message.is_empty() {
             return Ok(());
         }
+        let elapsed = self
+            .started
+            .map(|started| started.elapsed())
+            .unwrap_or_default();
+        let line = format_spinner_line(self.index, &self.message, elapsed);
         let mut writer = stdout();
-        let frame = Self::DATA[self.index % Self::DATA.len()];
-        let dots = ".".repeat((self.index / 5) % 4);
-        let line = format!("{frame}{}{:<3}", self.message, dots);
-        queue!(writer, cursor::MoveToColumn(0), style::Print(line),)?;
-        if self.index == 0 {
-            queue!(writer, cursor::Hide)?;
-        }
+        queue!(
+            writer,
+            cursor::MoveToColumn(0),
+            style::Print(line),
+            cursor::Hide
+        )?;
         writer.flush()?;
         self.index += 1;
         Ok(())
@@ -44,7 +59,9 @@ impl SpinnerInner {
     fn set_message(&mut self, message: String) -> Result<()> {
         self.clear_message()?;
         if !message.is_empty() {
-            self.message = format!(" {message}");
+            self.message = message;
+            self.started = Some(Instant::now());
+            self.index = 0;
         }
         Ok(())
     }
@@ -54,6 +71,7 @@ impl SpinnerInner {
             return Ok(());
         }
         self.message.clear();
+        self.started = None;
         let mut writer = stdout();
         queue!(
             writer,
@@ -98,28 +116,40 @@ pub fn spawn_spinner(message: &str) -> Spinner {
     let (spinner, mut spinner_rx) = Spinner::create(message);
     tokio::spawn(async move {
         let mut spinner = SpinnerInner::default();
-        let mut interval = interval(Duration::from_millis(50));
         loop {
-            tokio::select! {
-                evt = spinner_rx.recv() => {
-                    if let Some(evt) = evt {
+            // No timer while there is no active phase.
+            match spinner_rx.recv().await {
+                Some(SpinnerEvent::SetMessage(message)) => spinner.set_message(message)?,
+                Some(SpinnerEvent::Stop) | None => break,
+            }
+            if spinner.message.is_empty() {
+                continue;
+            }
+            let mut interval = interval(FRAME_INTERVAL);
+            interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    evt = spinner_rx.recv() => {
                         match evt {
-                            SpinnerEvent::SetMessage(message) => {
+                            Some(SpinnerEvent::SetMessage(message)) => {
                                 spinner.set_message(message)?;
+                                if spinner.message.is_empty() {
+                                    break;
+                                }
                             }
-                            SpinnerEvent::Stop => {
+                            Some(SpinnerEvent::Stop) | None => {
                                 spinner.clear_message()?;
-                                break;
+                                return Ok::<(), anyhow::Error>(());
                             }
                         }
-
                     }
-                }
-                _ = interval.tick() => {
-                    let _ = spinner.step();
+                    _ = interval.tick() => {
+                        spinner.step()?;
+                    }
                 }
             }
         }
+        spinner.clear_message()?;
         Ok::<(), anyhow::Error>(())
     });
     spinner
@@ -186,7 +216,7 @@ async fn run_abortable_spinner(
             break;
         }
 
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        tokio::time::sleep(FRAME_INTERVAL).await;
 
         match done_rx.try_recv() {
             Ok(_) | Err(oneshot::error::TryRecvError::Closed) => {
@@ -214,4 +244,46 @@ async fn run_abortable_spinner(
 
     spinner.clear_message()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn formats_frame_message_and_elapsed_seconds() {
+        let line = format_spinner_line(0, "Waiting for model", Duration::from_millis(1400));
+        assert_eq!(line, "⠋ Waiting for model 1s");
+    }
+
+    #[test]
+    fn frames_cycle_and_wrap() {
+        let elapsed = Duration::ZERO;
+        assert_eq!(
+            format_spinner_line(1, "Running fs_read", elapsed),
+            "⠙ Running fs_read 0s"
+        );
+        assert_eq!(
+            format_spinner_line(SPINNER_FRAMES.len(), "Running fs_read", elapsed),
+            format_spinner_line(0, "Running fs_read", elapsed)
+        );
+    }
+
+    #[test]
+    fn empty_message_draws_nothing() {
+        assert_eq!(format_spinner_line(0, "", Duration::from_secs(3)), "");
+    }
+
+    #[test]
+    fn elapsed_uses_whole_seconds() {
+        assert_eq!(
+            format_spinner_line(2, "Generating", Duration::from_millis(999)),
+            "⠹ Generating 0s"
+        );
+        assert_eq!(
+            format_spinner_line(2, "Generating", Duration::from_secs(65)),
+            "⠹ Generating 65s"
+        );
+    }
 }
