@@ -72,7 +72,8 @@ Last updated: 2026-12-27 (pós-5.9; novo protocolo: `/remember save` + commit a 
 
 ## Current state
 
-- **HEAD `a296fe6`**; `cargo test --all` 243 passed; clippy `-D warnings` e `cargo fmt --all --check` verdes.
+- **HEAD `f84fe37`** (pós-5.9 + protocolo de memória); `cargo test --all` 243 passed; clippy `-D warnings` e `cargo fmt --all --check` verdes.
+- `memory.md` rastreado no git; `.git/info/exclude` sem a linha (mudança local, não commitada).
 - M5: 5.1–5.9 ✅; **5.10–5.15 ⬜**. Tablet continua com binário antigo (rebuild pendente).
 - Tela cheia/aprovação/Ctrl+O ainda não foram exercitados em terminal real (só unit/`TestBackend`).
 
