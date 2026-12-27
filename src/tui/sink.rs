@@ -1,7 +1,12 @@
 use std::io::{self, Write};
 use std::sync::{LazyLock, Mutex};
 
+use crossterm::{cursor, queue, style, terminal};
 use tokio::sync::Notify;
+
+use crate::tui::sanitize::sanitize;
+use crate::tui::status::fit_width;
+use crate::utils::IS_STDOUT_TERMINAL;
 
 #[derive(Default)]
 struct State {
@@ -9,6 +14,9 @@ struct State {
     suspended: bool,
     transcript: String,
     spinner: Option<String>,
+    live: Vec<String>,
+    /// Rows painted by the inline live block; the cursor sits one row below.
+    live_rows: usize,
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::default()));
@@ -40,6 +48,8 @@ pub(crate) fn end_capture() {
         state.capture = false;
         state.suspended = false;
         state.spinner = None;
+        state.live.clear();
+        state.live_rows = 0;
     }
 }
 
@@ -79,6 +89,78 @@ pub(crate) fn set_spinner(line: Option<String>) {
     }
     redraw().notify_one();
 }
+
+/// Replaces the live shell output block (last lines of a running command).
+/// While capturing it wakes the fullscreen draw loop; inline it repaints in
+/// place, TTY only.
+pub(crate) fn set_live(lines: Vec<String>) {
+    let lines: Vec<String> = lines
+        .iter()
+        .map(|line| sanitize(line).replace('\t', "    "))
+        .collect();
+    let Ok(mut state) = STATE.lock() else {
+        return;
+    };
+    state.live = lines;
+    let capturing = state.capture && !state.suspended;
+    #[cfg(test)]
+    crate::tui::sink::LIVE_FLUSHES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if capturing {
+        drop(state);
+        redraw().notify_one();
+    } else {
+        paint_live(&mut state);
+    }
+}
+
+/// Lines of the live shell block currently shown.
+pub(crate) fn live_lines() -> Vec<String> {
+    STATE
+        .lock()
+        .map(|state| state.live.clone())
+        .unwrap_or_default()
+}
+
+/// Erases the live block; the tool result summary takes its place.
+pub(crate) fn clear_live() {
+    let Ok(mut state) = STATE.lock() else {
+        return;
+    };
+    state.live.clear();
+    let capturing = state.capture && !state.suspended;
+    if capturing {
+        drop(state);
+        redraw().notify_one();
+    } else {
+        paint_live(&mut state);
+    }
+}
+
+fn paint_live(state: &mut State) {
+    if !*IS_STDOUT_TERMINAL {
+        return;
+    }
+    let width = terminal::size().map(|(w, _)| w as usize).unwrap_or(80);
+    let mut out = io::stdout();
+    if state.live_rows > 0 {
+        let _ = queue!(
+            out,
+            cursor::MoveToColumn(0),
+            cursor::MoveUp(state.live_rows.min(u16::MAX as usize) as u16),
+            terminal::Clear(terminal::ClearType::FromCursorDown)
+        );
+    }
+    for line in &state.live {
+        let row = fit_width(line, width.saturating_sub(2));
+        let _ = queue!(out, style::Print(format!("  {row}\r\n")));
+    }
+    let _ = out.flush();
+    state.live_rows = state.live.len();
+}
+
+#[cfg(test)]
+pub(crate) static LIVE_FLUSHES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 fn output(text: &str, stderr: bool) {
     if capturing() {
@@ -190,6 +272,22 @@ mod tests {
         assert_eq!(snapshot().1.as_deref(), Some("⠋ Waiting 0s"));
         set_spinner(None);
         assert_eq!(snapshot().1, None);
+    }
+
+    #[test]
+    fn live_lines_are_sanitized_and_cleared() {
+        let _lock = TEST_LOCK.blocking_lock();
+        let _capture = Capture::start();
+        set_live(vec![
+            "a\x1b[31mred\x1b[0m".to_string(),
+            "\tindent".to_string(),
+        ]);
+        assert_eq!(
+            live_lines(),
+            vec!["ared".to_string(), "    indent".to_string()]
+        );
+        clear_live();
+        assert!(live_lines().is_empty());
     }
 
     #[test]

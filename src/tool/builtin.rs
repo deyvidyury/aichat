@@ -1237,6 +1237,7 @@ mod tests {
 
     #[tokio::test]
     async fn shell_captures_stdout_and_exit_code() {
+        let _lock = crate::tui::sink::tests_support::TEST_LOCK.lock().await;
         let script = if cfg!(windows) {
             "echo hello"
         } else {
@@ -1253,12 +1254,14 @@ mod tests {
 
     #[tokio::test]
     async fn shell_captures_nonzero_exit_as_data() {
+        let _lock = crate::tui::sink::tests_support::TEST_LOCK.lock().await;
         let result = shell(&json!({ "command": "exit 7" })).await.unwrap();
         assert_eq!(result["exit_code"], json!(7));
     }
 
     #[tokio::test]
     async fn shell_captures_stderr() {
+        let _lock = crate::tui::sink::tests_support::TEST_LOCK.lock().await;
         let script = if cfg!(windows) {
             "echo err 1>&2"
         } else {

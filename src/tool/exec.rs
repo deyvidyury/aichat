@@ -1,8 +1,9 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     ffi::OsStr,
     process::ExitStatus,
     sync::LazyLock,
+    time::Duration,
 };
 
 #[cfg(windows)]
@@ -10,8 +11,11 @@ use anyhow::bail;
 use anyhow::Result;
 use parking_lot::Mutex;
 use std::process::Stdio;
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
+use tokio::sync::mpsc;
 
+use crate::tui::sink;
 use crate::utils::{is_secret_env_name, secret_env_names, AbortSignal};
 
 static LIVE_CHILDREN: LazyLock<Mutex<HashSet<u32>>> = LazyLock::new(Default::default);
@@ -92,8 +96,17 @@ pub(crate) struct ChildOutput {
     pub stderr: Vec<u8>,
 }
 
+/// Last lines of a running child shown live on the terminal.
+const LIVE_LINES: usize = 5;
+/// Minimum interval between live repaints.
+const LIVE_FLUSH: Duration = Duration::from_millis(50);
+/// A partial line longer than this is sent to the live block early so a
+/// child printing without newlines cannot buffer unbounded text for display.
+const MAX_LIVE_LINE: usize = 1024;
+
 /// Runs a child to completion, capturing its stdout and stderr, with the same
-/// abort guarantees as `run_child`.
+/// abort guarantees as `run_child`. The last lines of output are streamed to
+/// the live block while the child runs; the full bytes stay in `ChildOutput`.
 pub(crate) async fn run_child_capture<T: AsRef<OsStr>>(
     cmd: &str,
     args: &[T],
@@ -101,14 +114,98 @@ pub(crate) async fn run_child_capture<T: AsRef<OsStr>>(
 ) -> Result<ChildOutput> {
     let mut command = base_command(cmd, args, envs);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let child = command.spawn()?;
+    let mut child = command.spawn()?;
     let _guard = child.id().map(ChildGuard::new);
-    let output = child.wait_with_output().await?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx, rx) = mpsc::unbounded_channel();
+    let pump = tokio::spawn(pump_live(rx));
+    let stdout_tx = tx.clone();
+    let stdout_task = tokio::spawn(async move {
+        match stdout {
+            Some(reader) => tee_stream(reader, stdout_tx).await,
+            None => Vec::new(),
+        }
+    });
+    let stderr_task = tokio::spawn(async move {
+        match stderr {
+            Some(reader) => tee_stream(reader, tx).await,
+            None => Vec::new(),
+        }
+    });
+    let status = child.wait().await?;
+    let stdout = stdout_task.await.unwrap_or_default();
+    let stderr = stderr_task.await.unwrap_or_default();
+    let _ = pump.await;
     Ok(ChildOutput {
-        status: output.status,
-        stdout: output.stdout,
-        stderr: output.stderr,
+        status,
+        stdout,
+        stderr,
     })
+}
+
+/// Reads one pipe to EOF: full bytes go to the returned buffer, complete
+/// lines go to the live channel. Tokio tasks keep the thread count down,
+/// which matters on Android's child process budget.
+async fn tee_stream<R: AsyncRead + Unpin>(
+    mut reader: R,
+    tx: mpsc::UnboundedSender<String>,
+) -> Vec<u8> {
+    let mut full = Vec::new();
+    let mut pending = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = match reader.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        full.extend_from_slice(&chunk[..n]);
+        pending.extend_from_slice(&chunk[..n]);
+        while let Some(pos) = pending.iter().position(|&b| b == b'\n') {
+            let mut line: Vec<u8> = pending.drain(..=pos).collect();
+            line.pop();
+            let _ = tx.send(line_text(&line));
+        }
+        if pending.len() > MAX_LIVE_LINE {
+            let _ = tx.send(line_text(&pending));
+            pending.clear();
+        }
+    }
+    if !pending.is_empty() {
+        let _ = tx.send(line_text(&pending));
+    }
+    full
+}
+
+fn line_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .trim_end_matches('\r')
+        .to_string()
+}
+
+fn push_live(ring: &mut VecDeque<String>, line: String) {
+    if ring.len() == LIVE_LINES {
+        ring.pop_front();
+    }
+    ring.push_back(line);
+}
+
+/// Keeps the last `LIVE_LINES` lines from both streams and repaints the live
+/// block at most once per `LIVE_FLUSH`; the first line is shown immediately.
+async fn pump_live(mut rx: mpsc::UnboundedReceiver<String>) {
+    let mut ring: VecDeque<String> = VecDeque::with_capacity(LIVE_LINES);
+    while let Some(first) = rx.recv().await {
+        push_live(&mut ring, first);
+        let deadline = tokio::time::Instant::now() + LIVE_FLUSH;
+        while let Ok(Some(line)) = tokio::time::timeout_at(deadline, rx.recv()).await {
+            push_live(&mut ring, line);
+        }
+        sink::set_live(ring.iter().cloned().collect());
+        if rx.is_closed() && rx.is_empty() {
+            break;
+        }
+    }
+    sink::clear_live();
 }
 
 #[cfg(unix)]
@@ -317,6 +414,92 @@ mod tests {
             assert!(output.status.success(), "status: {:?}", output.status);
             let stdout = String::from_utf8_lossy(&output.stdout);
             assert!(stdout.contains("hello"), "stdout was {stdout:?}");
+        });
+    }
+
+    #[test]
+    fn run_child_capture_streams_last_five_lines_live() {
+        let _serial = SPAWN_LOCK.lock();
+        let _sink = sink::tests_support::TEST_LOCK.blocking_lock();
+        block_on(async {
+            sink::begin_capture();
+            let script = if cfg!(windows) {
+                "(for /L %i in (1,1,7) do @echo line %i) & ping -n 2 127.0.0.1 > nul"
+            } else {
+                "for i in 1 2 3 4 5 6 7; do echo line $i; done; sleep 1"
+            };
+            let (cmd, args) = run_script(script);
+            let running = tokio::spawn(async move { run_child_capture(cmd, &args, None).await });
+
+            let shown = poll_until(Duration::from_secs(5), || {
+                let live = sink::live_lines();
+                live.len() == LIVE_LINES && live.last().map(String::as_str) == Some("line 7")
+            })
+            .await;
+            let live = sink::live_lines();
+            let output = running.await.unwrap().unwrap();
+            assert!(shown, "live block never showed the last lines: {live:?}");
+            assert_eq!(live, ["line 3", "line 4", "line 5", "line 6", "line 7"]);
+
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                stdout.contains("line 1") && stdout.contains("line 7"),
+                "full stdout was {stdout:?}"
+            );
+            assert!(
+                sink::live_lines().is_empty(),
+                "live block must be cleared when the child ends"
+            );
+            sink::end_capture();
+        });
+    }
+
+    #[test]
+    fn pump_live_batches_lines_within_the_flush_window() {
+        let _sink = sink::tests_support::TEST_LOCK.blocking_lock();
+        block_on(async {
+            sink::begin_capture();
+            sink::LIVE_FLUSHES.store(0, std::sync::atomic::Ordering::SeqCst);
+            let (tx, rx) = mpsc::unbounded_channel::<String>();
+            for i in 1..=7 {
+                tx.send(format!("l{i}")).unwrap();
+            }
+            drop(tx);
+
+            pump_live(rx).await;
+
+            assert_eq!(
+                sink::LIVE_FLUSHES.load(std::sync::atomic::Ordering::SeqCst),
+                1,
+                "lines within the flush window must batch into one repaint"
+            );
+            assert!(sink::live_lines().is_empty());
+            sink::end_capture();
+        });
+    }
+
+    #[test]
+    fn pump_live_flushes_again_for_later_lines() {
+        let _sink = sink::tests_support::TEST_LOCK.blocking_lock();
+        block_on(async {
+            sink::begin_capture();
+            sink::LIVE_FLUSHES.store(0, std::sync::atomic::Ordering::SeqCst);
+            let (tx, rx) = mpsc::unbounded_channel::<String>();
+            tx.send("early".to_string()).unwrap();
+            let sender = tokio::spawn(async move {
+                tokio::time::sleep(LIVE_FLUSH * 3).await;
+                let _ = tx.send("late".to_string());
+            });
+
+            pump_live(rx).await;
+
+            assert_eq!(
+                sink::LIVE_FLUSHES.load(std::sync::atomic::Ordering::SeqCst),
+                2,
+                "a line after the window must trigger a new repaint"
+            );
+            sender.await.unwrap();
+            sink::end_capture();
         });
     }
 

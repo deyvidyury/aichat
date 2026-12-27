@@ -175,6 +175,8 @@ pub(crate) struct ViewState {
     pub(crate) status: Option<String>,
     /// Fixed todos panel rows; empty hides the panel.
     pub(crate) todos: Vec<String>,
+    /// Live shell output rows (last lines of the running command).
+    pub(crate) live: Vec<String>,
     /// Lines scrolled up from the bottom of the transcript (0 follows the tail).
     pub(crate) scroll_back: usize,
     /// Transcript rows of the last draw; the step for PageUp/PageDown.
@@ -204,6 +206,7 @@ impl ViewState {
             cursor_col: input.cursor_col,
             status: status_line(info, width, true).map(|line| sanitize(&line)),
             todos: crate::tui::todos::panel_lines(width),
+            live: sink::live_lines(),
             scroll_back,
             transcript_height: 0,
         }
@@ -212,6 +215,7 @@ impl ViewState {
 
 struct Heights {
     transcript: usize,
+    live: usize,
     spinner: usize,
     todos: usize,
     input: usize,
@@ -223,6 +227,7 @@ fn layout_heights(
     input_rows: usize,
     has_spinner: bool,
     todo_rows: usize,
+    live_rows: usize,
 ) -> Heights {
     let status = usize::from(height > 0);
     let mut rest = height - status;
@@ -232,8 +237,11 @@ fn layout_heights(
     rest -= spinner;
     let todos = todo_rows.min(rest);
     rest -= todos;
+    let live = live_rows.min(rest);
+    rest -= live;
     Heights {
         transcript: rest,
+        live,
         spinner,
         todos,
         input,
@@ -263,7 +271,8 @@ fn wrap_rows(text: &str, width: usize) -> Vec<String> {
     rows
 }
 
-/// Draws transcript (scrolled), spinner, input with cursor and status line.
+/// Draws transcript (scrolled), live shell output, spinner, input with cursor
+/// and status line.
 pub(crate) fn render(frame: &mut Frame, view: &mut ViewState) {
     let area = frame.area();
     let heights = layout_heights(
@@ -271,6 +280,7 @@ pub(crate) fn render(frame: &mut Frame, view: &mut ViewState) {
         view.input_rows.len(),
         view.spinner.is_some(),
         view.todos.len(),
+        view.live.len(),
     );
     view.transcript_height = heights.transcript;
 
@@ -287,6 +297,12 @@ pub(crate) fn render(frame: &mut Frame, view: &mut ViewState) {
     } else {
         view.scroll_back = 0;
     }
+    for i in 0..heights.live {
+        let row = view.live.get(i).map(String::as_str).unwrap_or("");
+        let rect = Rect::new(area.x, y + i as u16, area.width, 1);
+        frame.render_widget(Line::raw(row), rect);
+    }
+    y += heights.live as u16;
     if heights.spinner > 0 {
         let rect = Rect::new(area.x, y, area.width, 1);
         frame.render_widget(Line::raw(view.spinner.as_deref().unwrap_or_default()), rect);
@@ -329,6 +345,7 @@ mod tests {
             cursor_col: 0,
             status: Some("deepseek-chat · auto".to_string()),
             todos: Vec::new(),
+            live: Vec::new(),
             scroll_back: 0,
             transcript_height: 0,
         }
@@ -405,6 +422,19 @@ mod tests {
         assert_eq!(rows[3], "⠋ Waiting for model 0s");
         assert_eq!(rows[4], ">");
         assert_eq!(rows[5], "deepseek-chat · auto");
+    }
+
+    #[test]
+    fn render_shows_live_shell_lines_below_the_transcript() {
+        let mut state = view("answer", &["> "]);
+        state.live = vec!["one".to_string(), "two".to_string()];
+        let rows = draw(&mut state, 30, 8);
+        assert_eq!(state.transcript_height, 4);
+        assert_eq!(rows[0], "answer");
+        assert_eq!(rows[4], "one");
+        assert_eq!(rows[5], "two");
+        assert_eq!(rows[6], ">");
+        assert_eq!(rows[7], "deepseek-chat · auto");
     }
 
     #[test]
