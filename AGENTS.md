@@ -28,8 +28,8 @@ execução confiável e modos de permissão/aprovação. Alvo: Termux no tablet 
 
 ## Prioridades (ordem)
 
-> **Estado:** M1–M3 fechados. M4 em andamento (DeepSeek first-class + docs + roteiro Termux).
-> Acompanhe em `context/progress-tracker.md`.
+> **Estado:** M1–M4 fechados. M5 em andamento (TUI híbrida, `docs/specs/0001-hybrid-terminal-ui/`):
+> 5.1–5.13 feitos; 5.14 (docs) e 5.15 (tablet) abertos. Acompanhe em `context/progress-tracker.md`.
 
 1. **Interrupt/kill.** ✅ (M1) Hoje Ctrl+C cancela o stream, mas não mata de forma confiável o
    processo filho de um tool em execução. Corrigir primeiro: handler de sinal que cancela o
@@ -37,23 +37,34 @@ execução confiável e modos de permissão/aprovação. Alvo: Termux no tablet 
 2. **Modos de permissão.** ✅ (M2) `ask` / `auto` / `yolo`, com prompt de aprovação antes de tool
    arriscado (filesystem, shell, rede). Sem isolamento real (sem Docker/namespaces no
    Android) — só aprovação, não sandbox.
-3. **TUI.** ✅ (M3, em linha) Melhorar a UI acima do `reedline` + `crossterm` atuais: spinner por
-   fase + render de tool call/result. Painel separado ficou fora (sem `ratatui`).
+3. **TUI.** ✅ (M3) spinner por fase + render de tool call/result. 🔄 (M5, spec 0001) UI híbrida:
+   inline por padrão, tela cheia opcional com `ratatui` 0.30 (Ctrl+T), editor próprio sobre
+   `crossterm` (reedline removido), blocos de tool, shell ao vivo, `todo_write` + painel, boas
+   vindas, linha de status. Falta 5.14 (docs) e 5.15 (tablet).
 4. **Agent loop real.** ✅ (M3) No aichat, "agente" = prompt + tools + docs; o loop multi-turn
    automático (chama tool, devolve resultado, repete até resolver) é raso. Implementar loop
    de verdade.
-5. **Polimento de config** 🔄 (M4) (config do DeepSeek, `models.yaml`, exemplos).
+5. **Polimento de config** ✅ (M4) (config do DeepSeek, `models.yaml`, exemplos).
 
 ## Fatos técnicos do código
 
-- **UI:** `reedline` (editor de linha) + `crossterm` (terminal). Não é ratatui.
+- **UI:** editor próprio sobre `crossterm` 0.29 (`src/tui/editor/`, `src/repl/line.rs`), inline
+  por padrão; tela cheia opcional com `ratatui` 0.30 (`src/tui/fullscreen.rs`,
+  `src/repl/fullscreen.rs`, Ctrl+T). `reedline` foi removido.
+  - `src/tui/sink.rs` — captura/transcript da tela cheia, spinner, shell ao vivo; todo
+    `print!`/`println!` em `src/` (fora `main.rs`/`serve.rs`) passa por `out!`/`outln!`/`errln!`.
+  - `src/tui/block.rs` (blocos de tool + Ctrl+O), `status.rs` (linha de status),
+  `todos.rs` (painel + `todo_write`), `sanitize.rs`, `welcome.rs`.
+  - Regras/registro: `context/ui-rules.md`, `ui-tokens.md`, `ui-registry.md`; spec em
+    `docs/specs/0001-hybrid-terminal-ui/index.md`.
+  - `src/repl/line.rs` (leitura da linha inline), `src/repl/fullscreen.rs` (loop Ctrl+T).
 - **Rede/SSE:** `reqwest` + `rustls` (native roots) + `reqwest-eventsource` para streaming.
 - **Runtime:** `tokio` (multi-thread), `tokio-graceful`.
 - **Android:** já existe `cfg(target_os = "android")` no `arboard` (clipboard). O código já
   antecipa alvo Android — bom sinal para build em Termux.
 - **Código-fonte:** `src/`. Config: `config.example.yaml`, `models.yaml`, `Argcfile.sh`.
-  - `src/tool/` — built-ins (`builtin.rs`), spawn/kill de processo (`exec.rs`), gate de
-    permissão (`permission.rs`) e `mod.rs` (`RiskClass`, `BUILTIN_TOOLS`, `classify`).
+  - `src/tool/` — built-ins (`builtin.rs`), spawn/kill de processo e shell ao vivo (`exec.rs`),
+    gate de permissão (`permission.rs`) e `mod.rs` (`RiskClass`, `BUILTIN_TOOLS`, `classify`).
   - `src/agent.rs` — `agent_turn`, loop multi-step com `max_tool_steps` e abort.
   - `src/client/deepseek.rs` — client DeepSeek first-class reutilizando o wire format de
     `openai.rs`; registrado em `client/mod.rs` como `type: deepseek`.
@@ -98,7 +109,7 @@ lista de "não usar" está no fim da seção.
 | `ponytail` | **Toda** alteração, modo `full`. Modo `ultra` em `src/tool/exec.rs`, `src/agent.rs` e em qualquer mudança de dependência | Alvo é hardware fraco e build nativo no Termux: stdlib primeiro, nenhuma crate nova sem justificativa, menor diff que resolve |
 | `improve-codebase-architecture` | Antes de M2 e M3; ao mexer na fronteira `function.rs` ↔ `tool/` ↔ `agent.rs`; ao avaliar se um módulo é deep ou pass-through | Impede que o gate de permissão e o loop virem camadas rasas espalhadas; `ToolCall::eval` é a única costura de despacho |
 | `security-review` | Depois de M2 (permissão, `shell`, `fs_*`, `http_fetch`); em toda mudança que toque spawn de processo, resolução de path, leitura de segredo ou `serve.rs` | `shell` + `fs_write` + `http_fetch` são exatamente a superfície de execução arbitrária; path traversal e fuga do cwd são o risco real |
-| `review` | Ao fechar cada marco (M1–M4), contra `context/build-plan.md` e `context/architecture.md` | Checa alinhamento com o plano, fronteiras de módulo e prontidão; `review-review` só antes de abrir PR |
+| `review` | Ao fechar cada marco (M1–M5), contra `context/build-plan.md`, `context/architecture.md` e a spec vigente (`docs/specs/0001-hybrid-terminal-ui/`) | Checa alinhamento com o plano, fronteiras de módulo e prontidão; `review-review` só antes de abrir PR |
 | `rust-testing` | Ao escrever os testes de M1 (kill de árvore, abort) e M2 (matriz de permissão); ao diagnosticar teste intermitente | Cobre processo real, daemon, platform matrix: esperar por `Notify`/contador em vez de `sleep`, timeout externo curto, pollar até a contagem de tasks zerar após cancelamento |
 | `safe-process-signals` | Toda vez que tocar `tool/exec.rs`, `kill_tree` ou handler de SIGINT | Inspecionar → selecionar → sinalizar → esperar → verificar; nunca matar por nome, checar identidade antes do sinal, SIGTERM antes de SIGKILL, sinal aceito ≠ processo morto |
 | `termux-environment` | Antes de qualquer diagnóstico no tablet: paths, arquitetura, libc, `$TMPDIR`, `$PREFIX` | `env::temp_dir()` e `$SHELL` não se comportam como num Linux comum; mede antes de assumir |
@@ -112,7 +123,8 @@ lista de "não usar" está no fim da seção.
 Gates por marco: **M1** → `ponytail ultra` + `safe-process-signals` + `rust-testing` + `review`;
 **M2** → `improve-codebase-architecture` + `security-review full` + `rust-testing` + `review`;
 **M3** → `improve-codebase-architecture` + `rust-testing` + `review`;
-**M4** → `termux-environment` + `background-processes` + `security-review quick` + `review`.
+**M4** → `termux-environment` + `background-processes` + `security-review quick` + `review`;
+**M5** → `ponytail` + `rust-testing` + `safe-process-signals` (em `exec.rs`) + `security-review quick` + `review` (fechamento contra a spec 0001).
 Segurança e `review` **não substituem** os testes do CI.
 
 Como `security-review` foi escrita para SaaS, traduza as 5 categorias ao rodá-la aqui:

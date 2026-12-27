@@ -7,7 +7,7 @@
 | Linguagem    | Rust 2021                                     | Binário único, sem runtime instalado   |
 | Async        | `tokio` 1.34 (rt-multi-thread, signal, time)  | Turno, stream, sinal                   |
 | Processos    | `tokio::process` + `libc` (unix)              | Tool externa e `shell` abortáveis      |
-| UI terminal  | `crossterm` 0.28 + `reedline` 0.40            | Raw mode, cursor, editor de linha      |
+| UI terminal  | `crossterm` 0.29 + `ratatui` 0.30 + editor próprio | Inline por padrão; tela cheia opcional |
 | Cor          | `nu-ansi-term` 0.50                           | Tokens de cor do terminal              |
 | HTTP/SSE     | `reqwest` 0.12 (rustls) + `reqwest-eventsource` | Chat completions e `http_fetch`      |
 | Markdown     | `syntect` + `textwrap`                        | Render incremental do stream           |
@@ -53,12 +53,23 @@
     │   ├── agent.rs                → Agent, AgentDefinition, AgentConfig
     │   ├── role.rs / session.rs
     ├── render/
-    │   ├── mod.rs                  → print_tool_call / print_tool_result (M3)
+    │   ├── mod.rs                  → render_stream / render_error
     │   ├── markdown.rs
     │   └── stream.rs               → render incremental em raw mode
     ├── repl/
     │   ├── mod.rs                  → REPL loop, comando .help etc.
-    │   ├── completer.rs / highlighter.rs / prompt.rs
+    │   ├── completer.rs            → completion (Tab)
+    │   ├── line.rs                 → editor inline sobre crossterm
+    │   └── fullscreen.rs           → loop da tela cheia (Ctrl+T)
+    ├── tui/                        → NOVO (M5, spec 0001)
+    │   ├── sink.rs                 → captura/transcript, spinner, shell ao vivo
+    │   ├── sanitize.rs             → remove ANSI/controle
+    │   ├── block.rs                → blocos de tool + Ctrl+O
+    │   ├── status.rs               → linha de status
+    │   ├── todos.rs                → painel de todos + todo_write
+    │   ├── welcome.rs              → cabeçalho de boas vindas
+    │   ├── fullscreen.rs           → ratatui 0.30: ViewState, render, suspensão
+    │   └── editor/                 → editor próprio (buffer, história, layout, completion)
     └── utils/
         ├── abort_signal.rs         → AbortSignal + install_sigint_handler (M1)
         ├── command.rs              → run_command síncrono (loader, editor)
@@ -75,8 +86,9 @@
 | `function.rs`  | Contrato de tool call: dedup, validação de argumentos, despacho built-in/externo |
 | `client/`      | Protocolo HTTP/SSE e parsing de cada provider. Nenhuma decisão de permissão.      |
 | `config/`      | Carregamento, defaults, env override, validação. Sem I/O de rede.                 |
-| `render/`      | Saída para o terminal. Nunca decide nem executa.                                  |
-| `repl/`        | Editor de linha e comandos `.xxx`. Delega o trabalho para `agent.rs`.             |
+| `render/`      | Streaming de markdown, `render_error`. Nunca decide nem executa.                  |
+| `tui/`         | Captura/sanitização/render, blocos, status, editor, tela cheia. Não decide permissão. |
+| `repl/`        | Loop do REPL, leitura de linha e fullscreen; comandos `.xxx`. Delega a `agent.rs`. |
 | `context/`     | Documentação apenas. Nenhum código roda daqui.                                    |
 
 ## Fluxos
@@ -149,6 +161,20 @@ REPL volta ao prompt com o AbortSignal resetado
 Detalhe crítico: enquanto um processo filho roda, o terminal **não** pode estar em raw mode — raw
 mode engole o Ctrl+C como *key event* e o SIGINT nunca chega ao grupo de processos.
 
+### Tela e UI (`tui/`, spec 0001)
+
+- **Inline (padrão):** editor próprio lê a linha em raw mode só durante a linha; saída rola no
+  terminal; `tui/sink` imprime direto e repinta o bloco live com `MoveUp`/`Clear`.
+- **Tela cheia (Ctrl+T):** `TerminalSession` entra em alternate screen + raw; `sink::begin_capture`
+  manda tudo para o transcript; `ViewState` desenha transcript, live, spinner, todos, input e
+  status; loop `tokio::select!` sobre `EventStream`, `sink::redraw` e o canal de `done` (sem tick).
+- **Aprovação:** `tui/fullscreen::pause` pede à UI que suspenda (sai do alternate screen, raw off);
+  `prompt_approval` roda no terminal normal; ao voltar, `TerminalSession` reentra.
+- **Shell ao vivo:** `tool/exec.rs::run_child_capture` lê stdout/stderr por tarefas tokio, mantém
+  ring de 5 linhas e chama `sink::set_live` a cada ≤50ms; o buffer completo segue para a tool.
+- **Todos:** tool `todo_write` (`ReadOnly`) valida e substitui o estado em memória; inline imprime
+  quando muda, tela cheia desenha painel fixo; reseta ao trocar/encerrar sessão.
+
 ### Autorização / permissão
 
 | Classe     | Tools                                          | `ask` | `auto` | `yolo` |
@@ -197,9 +223,11 @@ Regras para manter isso viável:
 
 - Preferir **arquivos novos** (`tool/`, `agent.rs`, `deepseek.rs`) a cirurgia em arquivos grandes.
 - Hooks em arquivos do upstream devem ser de poucas linhas e autoexplicativos.
-- Arquivos do upstream tocados: `main.rs`, `repl/mod.rs`, `function.rs`, `client/common.rs`,
-  `client/mod.rs`, `config/mod.rs`, `cli.rs`, `utils/abort_signal.rs`, `Cargo.toml`,
-  `config.example.yaml`, `README.md`.
+- Arquivos do upstream tocados: `main.rs`, `repl/mod.rs`, `render/mod.rs`, `render/stream.rs`,
+  `function.rs`, `client/common.rs`, `client/mod.rs`, `config/mod.rs`, `cli.rs`,
+  `utils/abort_signal.rs`, `utils/spinner.rs`, `Cargo.toml` (reedline saiu; ratatui entrou),
+  `config.example.yaml`, `README.md`. Módulos novos: `tui/`, `repl/line.rs`,
+  `repl/fullscreen.rs`, `tool/`, `agent.rs`, `client/deepseek.rs`.
 - Nenhum `cfg(target_os = "android")` novo sem necessidade; o código deve compilar limpo em
   Linux/macOS/Windows (CI) **e** em `aarch64-linux-android`.
 - Antes de rebasear: `git diff --stat upstream/main...HEAD` e conferir sobreposição de arquivos.
