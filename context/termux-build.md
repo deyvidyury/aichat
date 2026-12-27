@@ -1,6 +1,6 @@
 # Build no Termux + roteiro de teste no tablet
 
-Última atualização: 2026-12-01
+Última atualização: 2026-12-27
 
 Como compilar o binário no S12Plus e validar o harness em execução real. Fatos medidos no
 dispositivo (não assumidos) em 2026-12-01 via `termux-environment` + `rustc -Vv` + `dpkg -l`.
@@ -116,6 +116,36 @@ Rodar no tablet, em execução real, na ordem:
    `pgrep -f` sem órfão. Já PASSou em M1; repetir para fechar o M4.
 5. **Não-TTY**: `echo '...' | aichat` com `auto` não pode pendurar esperando aprovação (degrada
    para `denied by user`).
+
+## Alternativas descartadas: Claude Code / Copilot CLI no Termux
+
+Nenhum dos dois CLIs oficiais roda no Termux sem workaround: os dois distribuem binário nativo
+ligado a **glibc**, e Termux é bionic (`process.platform` = `android`, kernel rejeita ELF glibc
+com `unexpected e_type: 2`). Checado em 2026-12-27 nos issues públicos.
+
+| CLI | Quebra | Último estado que funciona no Termux |
+| --- | --- | --- |
+| Claude Code | desde **v2.1.113**: binário nativo glibc, sem fallback JS (`anthropics/claude-code#50270`) | **v2.1.112** (JS): `npm i -g @anthropic-ai/claude-code@2.1.112` |
+| Copilot CLI | desde **v1.0.48**: addon Rust `runtime.node` contra glibc (`github/copilot-cli#3333`) | **v1.0.45** com patches de `pty.node`/`rg`; v1.0.105 via loader glibc |
+
+Workaround comum (exige refazer a cada update): `pkg install glibc-repo glibc-runner` e lançar o
+pacote oficial `linux-arm64` pelo loader
+`$PREFIX/glibc/lib/ld-linux-aarch64.so.1 --library-path $PREFIX/glibc/lib <bin> "$@"`.
+No Claude Code isso ainda quebra os shims `grep`/`find` do Bash tool (exit 127;
+`anthropics/claude-code#119223`). `proot-distro` roda, mas é lento demais para uso interativo
+(`anthropics/claude-code#50270`; crash `uv__io_poll` no Copilot: `github/copilot-cli#1002`).
+`gh copilot` também falha sem o loader (`github/copilot-cli#1257`).
+
+Motivos de descarte neste fork:
+
+1. **Contra o alvo:** Node + binário grande + centenas de filhos em tablet fraco (S12Plus,
+   ~2.4 GiB livres) → lentidão e OOM/signal 9 (relatos em `github/copilot-cli#2816`).
+2. **Fragilidade:** loader glibc, pacote de plataforma e launcher precisam ser refeitos a cada
+   update dos CLIs.
+3. **Já resolvido aqui:** este fork é binário Rust nativo bionic, sem runtime externo.
+
+Uso permitido: **referência de UX/comportamento** (como o upstream `sigoden/aichat`). No tablet,
+o runtime é este binário.
 
 ## Gotchas que quebram suposições de Linux comum
 

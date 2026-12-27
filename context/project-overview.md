@@ -73,6 +73,9 @@ não musl), hardware fraco.
 - Provider/protocolo novo que não seja OpenAI-compatible.
 - Interface gráfica, servidor multiusuário, contas de usuário — isto é uma ferramenta de terminal.
 - Substituir o sistema de `functions/` do upstream.
+- Rodar Claude Code / Copilot CLI no tablet — hoje os dois exigem glibc (Termux é bionic) e só
+  sobem com loader glibc/proot, que quebra a cada update; servem só como referência de UX. Detalhes
+  e issues em [`termux-build.md`](termux-build.md) § "Alternativas descartadas".
 
 ## Licença e crédito
 
