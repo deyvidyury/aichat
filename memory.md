@@ -1,8 +1,19 @@
-# Memory — M5 TUI híbrida (spec 0001), sessão 4
+# Memory — M5 TUI híbrida (spec 0001), sessão 5
 
-Last updated: 2026-12-27 (pós-5.9; novo protocolo: `/remember save` + commit a cada tarefa)
+Last updated: 2026-12-27 (pós-5.11; fila aprovada: 5.11 → 5.12 → 5.13)
 
 ## What was built
+
+- **5.11** (`371cf91`): `src/tui/todos.rs` (estado global `TodoItem`/`TodoStatus`,
+  `replace`/`reset`/`take_dirty`/`snapshot`, `panel_lines(width)` escondido < 80 colunas,
+  `print_inline`, máx. 8 linhas com `… +N more`, `fit_width` + `sanitize`). `todo_write`
+  em `src/tool/builtin.rs` (classe `ReadOnly` em `BUILTIN_TOOLS`, schema `array_param`/
+  `enum_param`, valida e devolve `{"ok":true,"count":N}` ou `{"error":"todo_write: ..."}`
+  sem tocar na lista). `print_tool_result` imprime bloco inline quando muda e não está
+  capturando. `ViewState.todos` + `layout_heights` + `render` desenham painel fixo entre
+  spinner e input. `todos::reset()` em `.session`, `.agent`, `.empty session`,
+  `.exit session`. Testes: 255 passed.
+
 
 - **5.6** (`d55cb2d`): REPL cortado para o editor próprio. `src/repl/line.rs` (raw mode só
   durante a linha, guard `Drop` com bracketed paste + `disable_raw_mode`, desenha `frame()`),
@@ -55,8 +66,15 @@ Last updated: 2026-12-27 (pós-5.9; novo protocolo: `/remember save` + commit a 
   + commit "M<n>: save memory" do `memory.md` (rastreado no git), mesmo no meio da fila.
   Registrado em `AGENTS.md` e `workflow.md` B9.
 - 5.9: expansão usa offset capturado na hora do `print_tool_result`; só última saída; só idle.
+- 5.11: `todo_write` é `ReadOnly` (spec manda); estado só em memória (`LazyLock<Mutex>`),
+  zera ao trocar/encerrar/limpar sessão. Painel fullscreen fica entre spinner e input,
+  só ≥ 80 colunas; linhas sanitizadas antes do `Line::raw`.
+- Fila da sessão 5: 5.11 → 5.12 → 5.13 (5.10 adiada). Escolha do humano em 2026-12-27.
 
 ## Problems solved
+
+- clippy `await_holding_lock` em testes de `todos`: `todo_write` é sync → testes síncronos;
+  o de `dispatch` não segura o lock.
 
 - `Paragraph::line_count` é unstable em ratatui 0.30 → wrap manual (`wrap_rows`) antes do draw.
 - Testes com `TestBackend`: `trim_end()` remove o espaço de `"> "`; `status_line` com width 10
@@ -72,18 +90,17 @@ Last updated: 2026-12-27 (pós-5.9; novo protocolo: `/remember save` + commit a 
 
 ## Current state
 
-- **HEAD `f84fe37`** (pós-5.9 + protocolo de memória); `cargo test --all` 243 passed; clippy `-D warnings` e `cargo fmt --all --check` verdes.
-- `memory.md` rastreado no git; `.git/info/exclude` sem a linha (mudança local, não commitada).
-- M5: 5.1–5.9 ✅; **5.10–5.15 ⬜**. Tablet continua com binário antigo (rebuild pendente).
-- Tela cheia/aprovação/Ctrl+O ainda não foram exercitados em terminal real (só unit/`TestBackend`).
+- **HEAD `371cf91`** (5.11); `cargo test --all` 255 passed; clippy `-D warnings` e `cargo fmt --all --check` verdes.
+- M5: 5.1–5.9 e 5.11 ✅; **5.10, 5.12–5.15 ⬜**. Tablet continua com binário antigo.
+- Tela cheia/aprovação/Ctrl+O/painel de todos ainda não exercitados em terminal real.
 
 ## Next session starts with
 
-1. `/remember restore`.
-2. Declarar fila e aguardar aprovação. Próxima: **5.10** (shell ao vivo, classe C, ring buffer
-   de 5 linhas no `exec.rs`, flush 50ms; gate: `safe-process-signals` + `rust-testing` +
-   `security-review quick`). Depois 5.11 (`todo_write`, classe C).
-3. Ler `docs/specs/0001-hybrid-terminal-ui/index.md` AC-7 e § Build plan item 10.
+1. `/remember restore` (se sessão nova). Fila aprovada desta sessão: **5.11 → 5.12 → 5.13**.
+2. Próxima: **5.12** (boas vindas com corvo e dicas; suprimido em agent/RAG/non TTY, classe B).
+   Depois 5.13 (varredura de sanitização).
+3. Ler `docs/specs/0001-hybrid-terminal-ui/index.md` AC-8 e § Build plan item 12.
+- 5.10 (shell ao vivo) ficou de fora da fila desta sessão; retomar quando 5.12/5.13 fecharem.
 
 ## Open questions
 
