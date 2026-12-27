@@ -1,12 +1,16 @@
 use super::{ReplCommand, REPL_COMMANDS};
 
-use crate::{config::GlobalConfig, utils::fuzzy_filter};
+use crate::{
+    config::GlobalConfig,
+    tui::editor::{Completer, Completion},
+    utils::fuzzy_filter,
+};
 
-use reedline::{Completer, Span, Suggestion};
+use reedline::{Span, Suggestion};
 use std::collections::HashMap;
 
 impl Completer for ReplCompleter {
-    fn complete(&mut self, line: &str, pos: usize) -> Vec<Suggestion> {
+    fn complete(&mut self, line: &str, pos: usize) -> Vec<Completion> {
         let mut suggestions = vec![];
         let line = &line[0..pos];
         let mut parts = split_line(line);
@@ -46,7 +50,7 @@ impl Completer for ReplCompleter {
         let commands = fuzzy_filter(commands, |v| v.name, &command_filter);
 
         if parts_len > 1 {
-            let span = Span::new(parts[parts_len - 1].1, pos);
+            let start = parts[parts_len - 1].1;
             let args_line = &line[parts[1].1..];
             let args: Vec<&str> = parts.iter().skip(1).map(|(v, _)| *v).collect();
             suggestions.extend(
@@ -56,13 +60,12 @@ impl Completer for ReplCompleter {
                     .iter()
                     .map(|(value, description)| {
                         let description = description.as_deref().unwrap_or_default();
-                        create_suggestion(value, description, span)
+                        create_completion(value, description, start, pos)
                     }),
             )
         }
 
         if suggestions.is_empty() {
-            let span = Span::new(cmd_start, pos);
             suggestions.extend(commands.iter().map(|cmd| {
                 let name = cmd.name;
                 let description = cmd.description;
@@ -72,10 +75,26 @@ impl Completer for ReplCompleter {
                 } else {
                     format!("{name} ")
                 };
-                create_suggestion(&name, description, span)
+                create_completion(&name, description, cmd_start, pos)
             }))
         }
         suggestions
+    }
+}
+
+impl reedline::Completer for ReplCompleter {
+    fn complete(&mut self, line: &str, pos: usize) -> Vec<Suggestion> {
+        <Self as Completer>::complete(self, line, pos)
+            .into_iter()
+            .map(|c| Suggestion {
+                value: c.value,
+                description: c.description,
+                style: None,
+                extra: None,
+                span: Span::new(c.start, c.end),
+                append_whitespace: false,
+            })
+            .collect()
     }
 }
 
@@ -108,19 +127,17 @@ impl ReplCompleter {
     }
 }
 
-fn create_suggestion(value: &str, description: &str, span: Span) -> Suggestion {
+fn create_completion(value: &str, description: &str, start: usize, end: usize) -> Completion {
     let description = if description.is_empty() {
         None
     } else {
         Some(description.to_string())
     };
-    Suggestion {
+    Completion {
         value: value.to_string(),
         description,
-        style: None,
-        extra: None,
-        span,
-        append_whitespace: false,
+        start,
+        end,
     }
 }
 
