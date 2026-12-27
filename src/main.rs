@@ -8,6 +8,7 @@ mod render;
 mod repl;
 mod serve;
 mod tool;
+mod tui;
 #[macro_use]
 mod utils;
 
