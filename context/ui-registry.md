@@ -134,12 +134,32 @@ todos (1/3 done)
    \   __   /
     `-'  `-'
 Welcome to aichat 0.30.0
+context: 2 AGENTS.md, 1 instructions, 45 skills
   Ctrl+T fullscreen · Ctrl+O expand last tool · Esc interrupt
 Type ".help" for additional help.
 ```
 
 - Mascote corvo provisório; uma vez por sessão no início do REPL.
 - Suprimido quando `!tty`, em agent mode e com RAG ativo.
+- Linha `context: ...` (de `LoadedContext::summary_line`) só lista categorias > 0; omitida
+  quando `context_load` está off ou nada foi carregado.
+
+### Comando `.context` (`src/repl/mod.rs`)
+
+```
+AGENTS.md [ancestor]: /home/u/proj/AGENTS.md (1234 B)
+Instructions [project]: /home/u/proj/.github/copilot-instructions.md (456 B)
+skill: demo [project] does demo things
+total: 1690 chars
+```
+
+- Uma linha por source: `KIND [scope]: path (N B[, truncated])`; scope `global`/`ancestor`/
+  `project`. Path sanitizado.
+- Uma linha por skill: `skill: nome [project|global] descrição` (descrição cortada em 100
+  chars com `…`).
+- Rodapé `total: N chars` + ` (truncated)` se o bloco foi cortado; vazio → `context: none loaded`.
+- Com `context_load` off: `context load is disabled`.
+- Saída por `outln!` (sink); segue a linha em branco que fecha todo comando do REPL.
 
 ### Tela cheia (`src/tui/fullscreen.rs`)
 

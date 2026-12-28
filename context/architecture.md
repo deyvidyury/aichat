@@ -34,6 +34,10 @@
     ├── agent.rs                    → NOVO (M3): agent_turn()
     ├── function.rs                 → tool calling: declaração, dispatch, eval
     ├── serve.rs
+    ├── context/                    → contexto de sessão (M6, spec 0002)
+    │   ├── mod.rs                  → descoberta, LoadedContext, render_block/apply
+    │   ├── frontmatter.rs          → parser YAML frontmatter (stdlib)
+    │   └── glob.rs                 → matcher applyTo `*`, `**`, `?`
     ├── tool/                       → NOVO (M1/M2)
     │   ├── mod.rs                  → ToolSpec, RiskClass, registro
     │   ├── exec.rs                 → spawn + kill de árvore (M1)
@@ -90,6 +94,7 @@
 | `tui/`         | Captura/sanitização/render, blocos, status, editor, tela cheia. Não decide permissão. |
 | `repl/`        | Loop do REPL, leitura de linha e fullscreen; comandos `.xxx`. Delega a `agent.rs`. |
 | `context/`     | Documentação apenas. Nenhum código roda daqui.                                    |
+| `src/context/` | Descoberta de AGENTS.md/instructions/skills, bloco de contexto e `SkillMeta::load`. Só leitura de disco; sem rede, sem processo. |
 
 ## Fluxos
 
@@ -138,6 +143,35 @@ ToolResult { call, output }
 
 Negação **não** aborta o turno: vira resultado e o modelo escolhe outro caminho.
 
+### Contexto de sessão (`src/context/`, spec 0002)
+
+```
+Config::init (config.yaml + env AICHAT_CONTEXT_LOAD)
+        ↓
+main::run: --no-context? → reload_context(context_files)
+        ↓ context_load == false: não lê nada, LoadedContext vazio
+        ↓ context_load == true : load_current(files)
+  AGENTS.md  ~/.config/aichat/AGENTS.md + cwd/ancestrais até o home (geral→cwd)
+  instructions  ~/.config/aichat/instructions.md, .github/copilot-instructions.md,
+                .github/instructions/*.instructions.md (applyTo casa cwd relativo à raiz
+                do projeto (.git) e --file dentro da raiz; URLs ignoradas)
+  skills     ~/.agents/skills, ~/.copilot/skills, .agents/skills, .github/skills
+             (projeto vence global; descrição ≤500 chars)
+        ↓ por source: load limitado a 8192 B, UTF-8 lossy, sanitize, cap total 24000 chars
+        ↓
+Config.context (cache, reload em use_session) + context_files
+        ↓ na montagem da requisição (Input::prepare_completion_data, serve.rs)
+LoadedContext::apply(&mut messages) → anexa bloco após o prompt de role/agente/--prompt
+        ↓
+modelo vê nomes/descrições; tool `skill` (ReadOnly) carrega SKILL.md + lista
+references/ e scripts/ por nome achado no mapa descoberto (nunca vira path)
+```
+
+O bloco nunca é gravado na sessão; `--dry-run` (`echo_messages`) não mostra o bloco. Com
+`context_load` off: sem leitura, system prompt igual ao padrão e `skill` fora de
+`select_functions`. Visibilidade: linha `context: ...` no cabeçalho de boas vindas (TTY) e
+comando `.context`, ambos lendo o mesmo `LoadedContext`.
+
 ### Interrupção e kill (M1)
 
 ```
@@ -179,7 +213,7 @@ mode engole o Ctrl+C como *key event* e o SIGINT nunca chega ao grupo de process
 
 | Classe     | Tools                                          | `ask` | `auto` | `yolo` |
 | ---------- | ---------------------------------------------- | ----- | ------ | ------ |
-| `ReadOnly` | `fs_read`, `fs_list`, `fs_search`, `fs_stat`   | Ask   | Allow  | Allow  |
+| `ReadOnly` | `fs_read`, `fs_list`, `fs_search`, `fs_stat`, `todo_write`, `skill` | Ask | Allow | Allow |
 | `Mutating` | `fs_write`, `fs_edit`, `fs_rm`                 | Ask   | Ask    | Allow  |
 | `Shell`    | `shell`                                        | Ask   | Ask    | Allow  |
 | `Network`  | `http_fetch`                                   | Ask   | Allow  | Allow  |
@@ -203,8 +237,10 @@ Não-TTY (pipe, `--serve`): `Ask` degrada para `Deny`. Só `yolo` explícito exe
 | `approval_mode`   | enum `ask`/`auto`/`yolo` | `auto`  | `AICHAT_APPROVAL_MODE`    |
 | `max_tool_steps`  | usize               | `16`    | `AICHAT_MAX_TOOL_STEPS`   |
 | `max_tool_output` | usize (chars)       | `16000` | `AICHAT_MAX_TOOL_OUTPUT`  |
+| `context_load`    | bool                | `true`  | `AICHAT_CONTEXT_LOAD`     |
 
-Flag de CLI: `--approval-mode <ask|auto|yolo>` (sobrescreve o config).
+Flags de CLI: `--approval-mode <ask|auto|yolo>` (sobrescreve o config); `--no-context`
+(força `context_load` false na run).
 
 Allowlist de sessão (`a` no prompt) é **runtime**, não serializada no `config.yaml`.
 
@@ -223,11 +259,12 @@ Regras para manter isso viável:
 
 - Preferir **arquivos novos** (`tool/`, `agent.rs`, `deepseek.rs`) a cirurgia em arquivos grandes.
 - Hooks em arquivos do upstream devem ser de poucas linhas e autoexplicativos.
-- Arquivos do upstream tocados: `main.rs`, `repl/mod.rs`, `render/mod.rs`, `render/stream.rs`,
-  `function.rs`, `client/common.rs`, `client/mod.rs`, `config/mod.rs`, `cli.rs`,
-  `utils/abort_signal.rs`, `utils/spinner.rs`, `Cargo.toml` (reedline saiu; ratatui entrou),
-  `config.example.yaml`, `README.md`. Módulos novos: `tui/`, `repl/line.rs`,
-  `repl/fullscreen.rs`, `tool/`, `agent.rs`, `client/deepseek.rs`.
+- Arquivos do upstream tocados: `main.rs`, `serve.rs`, `repl/mod.rs`, `render/mod.rs`,
+  `render/stream.rs`, `function.rs`, `client/common.rs`, `client/mod.rs`, `config/mod.rs`,
+  `config/input.rs`, `cli.rs`, `utils/abort_signal.rs`, `utils/spinner.rs`, `Cargo.toml`
+  (reedline saiu; ratatui entrou), `config.example.yaml`, `README.md`. Módulos novos: `tui/`,
+  `repl/line.rs`, `repl/fullscreen.rs`, `tool/`, `agent.rs`, `client/deepseek.rs`,
+  `src/context/`.
 - Nenhum `cfg(target_os = "android")` novo sem necessidade; o código deve compilar limpo em
   Linux/macOS/Windows (CI) **e** em `aarch64-linux-android`.
 - Antes de rebasear: `git diff --stat upstream/main...HEAD` e conferir sobreposição de arquivos.

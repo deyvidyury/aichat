@@ -58,6 +58,7 @@ execução confiável e modos de permissão/aprovação. Alvo: Termux no tablet 
   - Regras/registro: `context/ui-rules.md`, `ui-tokens.md`, `ui-registry.md`; spec em
     `docs/specs/0001-hybrid-terminal-ui/index.md`.
   - `src/repl/line.rs` (leitura da linha inline), `src/repl/fullscreen.rs` (loop Ctrl+T).
+  - Linha `context: ...` no cabeçalho (`welcome.rs`) e comando `.context` no REPL.
 - **Rede/SSE:** `reqwest` + `rustls` (native roots) + `reqwest-eventsource` para streaming.
 - **Runtime:** `tokio` (multi-thread), `tokio-graceful`.
 - **Android:** já existe `cfg(target_os = "android")` no `arboard` (clipboard). O código já
@@ -68,10 +69,21 @@ execução confiável e modos de permissão/aprovação. Alvo: Termux no tablet 
   - `src/agent.rs` — `agent_turn`, loop multi-step com `max_tool_steps` e abort.
   - `src/client/deepseek.rs` — client DeepSeek first-class reutilizando o wire format de
     `openai.rs`; registrado em `client/mod.rs` como `type: deepseek`.
+  - `src/context/` — contexto de sessão (spec 0002): `AGENTS.md` global + ancestrais até o
+    home; `instructions.md` global, `.github/copilot-instructions.md` e
+    `.github/instructions/*.instructions.md` (frontmatter `applyTo`, ver `frontmatter.rs` e
+    `glob.rs`); skills em `~/.agents/skills`, `~/.copilot/skills`, `.agents/skills`,
+    `.github/skills` (projeto vence global). Bloco montado por `LoadedContext::render_block`
+    e aplicado ao system prompt na montagem da requisição (`apply`), nunca gravado na sessão;
+    tool `skill` (`ReadOnly`) carrega o `SKILL.md` sob demanda. Caps: 8192 B/arquivo, 24000
+    chars no bloco, 500 chars por descrição de skill.
 - **Chaves novas de config:** `approval_mode` (`ask`/`auto`/`yolo`), `max_tool_steps`,
-  `max_tool_output`; env `AICHAT_APPROVAL_MODE`, `AICHAT_MAX_TOOL_STEPS`, `AICHAT_MAX_TOOL_OUTPUT`;
-  flag `--approval-mode`. DeepSeek: env `DEEPSEEK_API_KEY`/`DEEPSEEK_API_BASE`, `api_base`
-  default `https://api.deepseek.com`.
+  `max_tool_output`, `context_load` (default `true`);
+  env `AICHAT_APPROVAL_MODE`, `AICHAT_MAX_TOOL_STEPS`, `AICHAT_MAX_TOOL_OUTPUT`,
+  `AICHAT_CONTEXT_LOAD`; flags `--approval-mode`, `--no-context`. Desligar contexto:
+  `context_load: false`, `AICHAT_CONTEXT_LOAD=0` ou `--no-context` (sem leitura, prompt igual
+  ao padrão, `skill` fora das funções). DeepSeek: env `DEEPSEEK_API_KEY`/`DEEPSEEK_API_BASE`,
+  `api_base` default `https://api.deepseek.com`.
 
 ## Fluxo de trabalho
 
