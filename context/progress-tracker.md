@@ -149,7 +149,7 @@
 | 6.3 | Skills nos quatro diretórios, frontmatter, projeto vence global, 500 chars          | B      | ✅     |
 | 6.4 | Bloco de contexto montado e aplicado ao system message na requisição               | B      | ✅     |
 | 6.5 | Tool built-in `skill` (`ReadOnly`) + teste da matriz de permissão                   | C      | ✅     |
-| 6.6 | Config `context_load`, env `AICHAT_CONTEXT_LOAD`, flag `--no-context`              | A      | ⬜     |
+| 6.6 | Config `context_load`, env `AICHAT_CONTEXT_LOAD`, flag `--no-context`              | A      | ✅     |
 | 6.7 | Visibilidade: linha no cabeçalho de boas vindas e comando `.context`               | B      | ⬜     |
 | 6.8 | Verificação no tablet via tmux (build release, cabeçalho, `.context`, skill)      | E      | ⬜     |
 | 6.9 | Docs: `config.example.yaml`, `AGENTS.md`, `architecture.md`, `ui-registry.md`      | A      | ⬜     |
