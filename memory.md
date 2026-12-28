@@ -1,98 +1,80 @@
-# Memory — M5 fechado + spec 0002 (contexto de sessão) criada
+# Memory — M6 contexto de sessão (spec 0002), sessão S19 em andamento
 
-Last updated: 2026-12-27 (fim da sessão; M1–M5 ✅; M6 só tem spec, nada codado)
+Last updated: 2026-12-27 (sessão S19; 6.1 ✅; 6.2–6.4 na fila)
 
 ## What was built
 
-- **M5 fechado** (`989ba48` `M5: close milestone`; memória `2d861bd`). 5.1–5.15 ✅; spec 0001
-  `Accepted`. Sessão 6 entregou 5.10 (shell ao vivo), 5.14 (docs), 5.15 (tablet) e os fixes de
-  review:
-  - `0c2cac3` 5.10 shell ao vivo (ring 5 linhas, flush 50ms, tee_stream/pump_live em `tool/exec.rs`,
-    bloco live em `tui/sink.rs` e `tui/fullscreen.rs`).
-  - `1d8783e` 5.14 docs (`context/ui-*.md`, `architecture.md`, `AGENTS.md`).
-  - `cb77bda` 5.15 tablet S12Plus: build release nativo 27m09s, exit 0, binário 11,070,424 bytes;
-    ratatui 0.30.2 + crossterm 0.29 compilam no Termux sem fallback. PTY via tmux: boas vindas,
-    0 ticks CPU em 5s idle (inline e fullscreen), Ctrl+T, aprovação suspende TUI, shell ao vivo,
-    Ctrl+O, Ctrl+C sem órfão. Roteiro em `context/termux-build.md` (§ 5.15).
-  - `8f6c1ba` `KeyAction`/`key_action(key, running)` em `repl/fullscreen.rs` + testes (Ctrl+T/O
-    ignorados com turno rodando; falso positivo do review).
-  - `ab96c3c` `ReaderTasks::drop` aborta leitores e limpa bloco live no abort.
-  - `5ad47bd` `painted_rows` (reflow pós-resize) e margem de 1 coluna no `paint_live`.
-  - `49d0913` `tests/pipe_plain.rs` (integração `--execute --dry-run` em pipe, `AICHAT_CONFIG_DIR`).
-  - `21fdba0` docs reconciliados (build-plan com nota de superação, project-overview,
-    library-docs, spec 0001 Accepted).
-- **Spec 0002** (`25b06d8`): `docs/specs/0002-project-context-instructions-skills.md`, status
-  `Proposed`. Feature nova desenhada com `/architect`: aichat lê AGENTS.md/instructions/skills no
-  início da sessão e entrega o corpo de cada skill pela tool builtin `skill`. 14 ACs, 9 tarefas no
-  Build plan. Nada implementado.
+- **Sessão S19 aberta** (fila aprovada pelo humano): tarefas **6.1–6.4** da spec 0002.
+  Tracker ganhou seção M6 (9 tarefas), linha de gate M6 e linha S19 na fila de sessões.
+- **6.1 ✅** (`80b342b`): `src/context/mod.rs` novo, registrado em `src/main.rs` com
+  `#[cfg_attr(not(test), expect(dead_code))]` (remover quando o módulo for ligado em 6.4/6.5).
+  Contém:
+  - `project_root(cwd)` — sobe até achar `.git` (dir ou arquivo); sem `.git`, cwd.
+  - `load_agents_md(cwd, home, global_path) -> LoadedContext` — global (`Config::local_path("AGENTS.md")`
+    vem do caller) + `AGENTS.md` de cwd e ancestrais até `home` inclusive, do mais geral ao
+    cwd; dedup do global; avisos via `tui::sink::errln!` (prefixo `warning:`).
+  - `load_source` — leitura com `take(MAX_FILE_BYTES + 1)`, `from_utf8_lossy`, reusa
+    `tui::sanitize::sanitize`, corta em 8192 bytes respeitando limite de char; `bytes` =
+    `fs::metadata().len()` (tamanho original); `truncated` por arquivo.
+  - `cap_total` — corta o total de conteúdo em 24000 chars, marca `LoadedContext.truncated`
+    e `source.truncated`; ordem preservada (corta a cauda, mais específica).
+  - 11 testes unitários com `TempTree` sob `std::env::temp_dir()` (uuid + contador).
+- Gate da tarefa verde: `cargo fmt`, `clippy --all-targets -D warnings`, `cargo test --all`
+  (288 unit + 1 integração).
 
 ## Decisions made
 
-- **Processo**: fim de cada tarefa sempre `/remember save` + commit `M<n>: save memory` do
-  `memory.md`. Achados de review viram commits próprios (Fluxo C4).
-- **M6 spec 0002 (escolhas do humano, 2026-12-27)**:
-  - AGENTS.md: global `~/.config/aichat/AGENTS.md` + cwd e ancestrais até o home (mais geral →
-    mais específico).
-  - Skills: `~/.agents/skills`, `~/.copilot/skills` (global) e `.agents/skills`,
-    `.github/skills` (projeto); projeto vence global no nome duplicado.
-  - Instructions: `~/.config/aichat/instructions.md` global + `.github/copilot-instructions.md` +
-    `.github/instructions/*.instructions.md` (frontmatter `applyTo` casado contra cwd relativo à
-    raiz do projeto e contra `--file` dentro do projeto; sem `applyTo` entra sempre).
-  - Skills sob demanda: nome + descrição (500 chars) no prompt; tool `skill` (`ReadOnly`) devolve
-    corpo do `SKILL.md` + listagem de `references/` e `scripts/`.
-  - Anexar o bloco DEPOIS do prompt de role/agente/`--prompt`, aplicado ao system message na hora
-    da requisição (não gravar em sessão; reabrir recarrega do disco).
-  - Aparece em todos os modos (incl. agent); raiz do projeto = primeiro ancestral com `.git`
-    (senão cwd); falha = aviso em stderr e segue.
-  - Caps: 8192 bytes por arquivo, 24000 chars no bloco, descrição 500 chars.
-  - Desliga: `context_load` (default true) + env `AICHAT_CONTEXT_LOAD` + `--no-context`; desligado
-    = prompt idêntico ao de hoje e `skill` fora das funções.
-  - Visibilidade: linha compacta no cabeçalho de boas vindas + comando `.context`.
-  - Sem crate nova (matcher de glob `applyTo` e parser de frontmatter na stdlib).
-  - Spec escrita como arquivo único, sem seção References; cross check pulado; accept.
-- 5.15: binário no tablet (11,070,424 bytes) é o de `cb77bda`; fixes posteriores (`8f6c1ba`,
-  `ab96c3c`, `5ad47bd`) NÃO foram recompilados no tablet.
-- 5.10: leitores são tarefas tokio; live inline reserva 1 coluna (`width-3`).
+- **Checagem arquitetural do M6** (gate A4, relatório em
+  `C:\Users\iuri_\AppData\Local\Temp\architecture-review-20261227-2108.html`):
+  - Injeção do bloco: `context.apply(&mut messages)` chamado ao lado de `patch_messages` em
+    `Input::prepare_completion_data` **e** em `serve.rs` (dois callers inevitáveis; `--serve`
+    não passa por `Input`).
+  - Tool `skill` (6.5): `ToolCall::eval` já tem `&GlobalConfig`; passar config (ou
+    `Option<&LoadedContext>`) para `dispatch(name, args, ...)` em `tool/builtin.rs`. Nada de
+    `OnceLock` de processo (quebraria AC-6).
+  - `LoadedContext` guardado em `Config` (campo `Option<Arc<LoadedContext>>`), recarregado na
+    troca de sessão/role e no início do REPL/serve; accessor único para injeção,
+    `select_functions`, `.context` e boas vindas.
+- Tipos de 6.1: `ContextKind` só tem `AgentsMd` e `ContextScope` só `Global | Ancestor`
+  (variantes de instructions/skills entram nas tarefas 6.2/6.3 para não gerar dead code).
+- `load_agents_md` só conhece `home` como parâmetro (testável); `dirs::home_dir()` e
+  `Config::local_path` ficam para o caller real em 6.4.
 
 ## Problems solved
 
-- Review: Ctrl+T mid-turn era falso positivo (guard `if running` já capturava); agora provado por
-  teste de `KeyAction`.
-- Review: abort de `run_child_capture` deixava `pump_live` vivo; `ReaderTasks::drop` resolve.
-- Review: resize inline do bloco live dessincronizava `MoveUp`; `painted_rows` recalcula.
-- Teste de pipe: `--execute --dry-run` com `config.example.yaml` copiado para `AICHAT_CONFIG_DIR`
-  temporário dá saída determinística.
-- Tablet: rodar via `su -c` precisa `HOME`, `PREFIX`, `PATH=$PREFIX/bin` exportados (cargo/rustc/
-  tmux/git do Termux); `tmux kill-server` para limpar. Build precisa `termux-wake-lock`.
-- `adbd`/`adb` em `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe` (não está no PATH).
+- Teste de arquivo ilegível: `path.is_file()` pulava diretório silenciosamente. `discover`
+  passou a usar `path.exists()`; diretório em `AGENTS.md` vira `File::open`/read error,
+  gera aviso e é pulado (AC-9). Funciona em Windows e Unix sem chmod/symlink.
+- Antes do restore o HEAD já tinha um `70f6346 M6: save memory` (commit de memória feito
+  logo após a criação da spec); `25b06d8` era o commit anterior.
 
 ## Current state
 
-- **HEAD `25b06d8`** (spec 0002), árvore limpa.
-- Gate M5 verde: fmt --check OK, clippy -D warnings OK, `cargo test --all` = 277 unit + 1 integração
-  (`tests/pipe_plain.rs`).
-- M1–M5 ✅. M6 (spec 0002) só planejado.
-- Idle-timer AC-12: garantido por desenho + medido no tablet (0 ticks/5s), sem teste automático
-  com tempo pausado do tokio.
+- **HEAD `80b342b`** (6.1), árvore limpa. M1–M5 ✅. M6 em andamento (6.1 ✅, 6.2–6.9 ⬜).
+- Fila S19 aprovada: 6.2, 6.3, 6.4 restantes. Regra: uma tarefa por vez, fechar verde
+  (commit + tracker + `/remember save` commitado) antes da próxima.
+- Relatório arquitetural é temporário (fora do repo).
 
 ## Next session starts with
 
-1. `/remember restore`. Abrir a sessão do **M6** pelo protocolo (`context/workflow.md` Fluxo A):
-   declarar a fila da spec 0002 (9 tarefas, fatias Tracer Bullet) e aguardar aprovação antes de
-   codar. Ler a spec `docs/specs/0002-project-context-instructions-skills.md` § Build plan.
-2. Ordem proposta da fila: tarefas 1–4 (descoberta de contexto/instructions/skills + montagem e
-   injeção do bloco), 5–6 (tool `skill` + config/flag), 7 (visibilidade), 8 (tablet), 9 (docs).
-   Ajustar para 3–5 tarefas por sessão conforme o protocolo.
-3. Tarefa 1 começa em `src/context/` novo, classe B, com testes em diretórios temporários.
+1. `/remember restore`.
+2. Se 6.2 ainda estiver ⬜: B1 — aceite de **6.2**: instructions em `src/context/` (módulo
+   novo ou extensão de `mod.rs`): `~/.config/aichat/instructions.md` global (path vindo do
+   caller), `.github/copilot-instructions.md` e `.github/instructions/*.instructions.md` da
+   raiz do projeto (via `project_root`), ordem alfabética; frontmatter YAML só com parser
+   stdlib; `applyTo` glob (`*`, `**`, `?`) casando cwd relativo à raiz e caminhos `--file`
+   dentro da raiz; sem `applyTo` entra sempre; avisos via `errln!`; sanitização/caps
+   reusando `load_source`/`cap_total`. Testes com `TempTree`.
+   (Se o restore mostrar 6.2 já ✅, seguir para 6.3 skills.)
+3. Classe B: `cargo test --all` + `fmt` + `clippy -D warnings` antes do commit; depois
+   `/remember save` e commit só de `memory.md`.
 
 ## Open questions
 
-- Rebuild do tablet para os fixes pós-`cb77bda` (`8f6c1ba`, `ab96c3c`, `5ad47bd`) não feito (~27
-  min de build nativo).
-- Teste automatizado de AC-12 (idle sem timers) com `tokio::time::pause` não escrito.
-- Follow-ups da spec 0001 abertos (spec própria para comandos/sessão, tools/tutor, identidade);
-  corvo provisório; medir startup/tamanho no tablet.
-- Pendências antigas: `git push origin main`/PR (antes `review-review`), sync com upstream,
-  automação (`marco.sh`, CI Android, `tablet.ps1`), `rust-review` incompleta.
-- Spec 0002: `CLAUDE.md`/`.cursorrules` fora de escopo; `.claude/skills` não lido de propósito
-  (follow-up se o harness mudar); só `AGENTS.md` do cwd e ancestrais (filhos não).
+- Pendências antigas: rebuild no tablet dos fixes pós-`cb77bda` (`8f6c1ba`, `ab96c3c`,
+  `5ad47bd`); teste de AC-12 (idle sem timers) com `tokio::time::pause`; push/PR; sync com
+  upstream; `rust-review` incompleta; follow-ups da spec 0001.
+- Spec 0002 follow-ups: `.claude/skills`, `AGENTS.md` de subpastas filhas, medir tamanho do
+  bloco no tablet, segundo argumento na tool `skill` para ler `references/`.
+- Cap total em 6.1 conta só conteúdo dos sources; cabeçalhos do bloco (6.4) entram no
+  orçamento de 24000 chars em 6.4 — re-verificar e ajustar teste de AC-8 lá.
