@@ -1,11 +1,16 @@
+mod frontmatter;
+mod glob;
+
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::Read,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use crate::tui::sanitize::sanitize;
 use crate::tui::sink::errln;
+use frontmatter::parse_frontmatter;
 
 pub(crate) const MAX_FILE_BYTES: usize = 8192;
 pub(crate) const MAX_BLOCK_CHARS: usize = 24000;
@@ -13,12 +18,14 @@ pub(crate) const MAX_BLOCK_CHARS: usize = 24000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContextKind {
     AgentsMd,
+    Instructions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContextScope {
     Global,
     Ancestor,
+    Project,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,10 +58,14 @@ pub(crate) fn project_root(cwd: &Path) -> PathBuf {
 
 pub(crate) fn load_agents_md(cwd: &Path, home: &Path, global_path: &Path) -> LoadedContext {
     let mut warnings = Vec::new();
-    let mut sources = discover_agents_md(cwd, home, global_path, &mut warnings);
+    let sources = discover_agents_md(cwd, home, global_path, &mut warnings);
     for warning in &warnings {
         errln!("warning: {warning}");
     }
+    finish(sources)
+}
+
+fn finish(mut sources: Vec<ContextSource>) -> LoadedContext {
     let mut total_chars = sources.iter().map(|s| s.content.chars().count()).sum();
     let mut truncated = false;
     cap_total(&mut sources, &mut total_chars, &mut truncated);
@@ -159,6 +170,174 @@ fn cap_total(sources: &mut [ContextSource], total_chars: &mut usize, truncated: 
         used = MAX_BLOCK_CHARS;
     }
     *total_chars = used;
+}
+
+pub(crate) fn load_instructions(
+    cwd: &Path,
+    project_root: &Path,
+    global_path: &Path,
+    files: &[PathBuf],
+) -> LoadedContext {
+    let mut warnings = Vec::new();
+    let sources = discover_instructions(cwd, project_root, global_path, files, &mut warnings);
+    for warning in &warnings {
+        errln!("warning: {warning}");
+    }
+    finish(sources)
+}
+
+fn discover_instructions(
+    cwd: &Path,
+    root: &Path,
+    global_path: &Path,
+    files: &[PathBuf],
+    warnings: &mut Vec<String>,
+) -> Vec<ContextSource> {
+    let targets = instruction_targets(cwd, root, files);
+    let mut sources = Vec::new();
+
+    if global_path.exists() {
+        push_instruction(
+            global_path,
+            ContextScope::Global,
+            None,
+            &mut sources,
+            warnings,
+        );
+    }
+
+    let copilot = root.join(".github").join("copilot-instructions.md");
+    if copilot != global_path && copilot.exists() {
+        push_instruction(
+            &copilot,
+            ContextScope::Project,
+            None,
+            &mut sources,
+            warnings,
+        );
+    }
+
+    let dir = root.join(".github").join("instructions");
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return sources,
+        Err(err) => {
+            warnings.push(format!("failed to read {}: {err}", dir.display()));
+            return sources;
+        }
+    };
+    let mut instruction_files = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => {
+                let name = entry.file_name();
+                if let Some(name) = name.to_str() {
+                    if name.ends_with(".instructions.md") {
+                        instruction_files.push(entry.path());
+                    }
+                }
+            }
+            Err(err) => warnings.push(format!("failed to read {}: {err}", dir.display())),
+        }
+    }
+    instruction_files.sort();
+    for path in instruction_files {
+        if path == global_path || !path.exists() {
+            continue;
+        }
+        push_instruction(
+            &path,
+            ContextScope::Project,
+            Some(&targets),
+            &mut sources,
+            warnings,
+        );
+    }
+    sources
+}
+
+fn push_instruction(
+    path: &Path,
+    scope: ContextScope,
+    apply_to_targets: Option<&[String]>,
+    sources: &mut Vec<ContextSource>,
+    warnings: &mut Vec<String>,
+) {
+    match load_instruction_file(path, scope) {
+        Ok((source, meta)) => {
+            if let Some(targets) = apply_to_targets {
+                if let Some(apply_to) = meta.get("applyTo") {
+                    if !glob::matches_apply_to(apply_to, targets) {
+                        return;
+                    }
+                }
+            }
+            sources.push(source);
+        }
+        Err(err) => warnings.push(err),
+    }
+}
+
+fn load_instruction_file(
+    path: &Path,
+    scope: ContextScope,
+) -> Result<(ContextSource, HashMap<String, String>), String> {
+    let mut source = load_source(path, ContextKind::Instructions, scope)?;
+    let (meta, body) = parse_frontmatter(&source.content)
+        .map_err(|err| format!("invalid frontmatter in {}: {err}", path.display()))?;
+    source.content = body.to_string();
+    Ok((source, meta))
+}
+
+/// Paths matched against `applyTo`: `cwd` relative to the project root (as a
+/// directory, trailing `/`; `.` at the root) and each `--file` path inside the
+/// project root.
+fn instruction_targets(cwd: &Path, root: &Path, files: &[PathBuf]) -> Vec<String> {
+    let mut targets = Vec::new();
+    let cwd_rel = relative_to_root(cwd, root).unwrap_or_default();
+    if cwd_rel.is_empty() {
+        targets.push(".".to_string());
+    } else {
+        targets.push(format!("{cwd_rel}/"));
+    }
+    for file in files {
+        let abs = if file.is_absolute() {
+            file.clone()
+        } else {
+            cwd.join(file)
+        };
+        if let Some(rel) = relative_to_root(&abs, root) {
+            if !rel.is_empty() && !targets.contains(&rel) {
+                targets.push(rel);
+            }
+        }
+    }
+    targets
+}
+
+fn relative_to_root(path: &Path, root: &Path) -> Option<String> {
+    let path = normalize_path(path);
+    let root = normalize_path(root);
+    let rel = path.strip_prefix(&root).ok()?;
+    let parts: Vec<String> = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    Some(parts.join("/"))
+}
+
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
@@ -375,5 +554,135 @@ mod tests {
         assert_eq!(sources[0].content, "home");
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("AGENTS.md"), "got: {}", warnings[0]);
+    }
+
+    #[test]
+    fn instructions_are_global_then_copilot_then_sorted() {
+        let tree = TempTree::new();
+        tree.dir("proj/.git");
+        let root = tree.dir("proj");
+        let cwd = tree.dir("proj/src");
+        let global = tree.file("config/instructions.md", b"global rules");
+        tree.file(
+            "proj/.github/copilot-instructions.md",
+            b"---\ndescription: x\n---\ncopilot rules",
+        );
+        tree.file("proj/.github/instructions/b.instructions.md", b"b rules");
+        tree.file("proj/.github/instructions/a.instructions.md", b"a rules");
+        tree.file("proj/.github/instructions/ignored.md", b"not instructions");
+
+        let ctx = load_instructions(&cwd, &root, &global, &[]);
+
+        let contents: Vec<&str> = ctx.sources.iter().map(|s| s.content.as_str()).collect();
+        assert_eq!(
+            contents,
+            vec!["global rules", "copilot rules", "a rules", "b rules"]
+        );
+        assert_eq!(ctx.sources[0].scope, ContextScope::Global);
+        assert!(ctx.sources[1..]
+            .iter()
+            .all(|s| s.scope == ContextScope::Project));
+        assert!(ctx
+            .sources
+            .iter()
+            .all(|s| s.kind == ContextKind::Instructions));
+    }
+
+    #[test]
+    fn apply_to_matches_cwd_and_file_paths_inside_project() {
+        let tree = TempTree::new();
+        tree.dir("proj/.git");
+        let root = tree.dir("proj");
+        let cwd = tree.dir("proj/src");
+        let global = tree.root.join("no-global");
+        tree.file(
+            "proj/.github/instructions/src.instructions.md",
+            b"---\napplyTo: \"src/**\"\n---\nsrc rules",
+        );
+        tree.file(
+            "proj/.github/instructions/docs.instructions.md",
+            b"---\napplyTo: \"docs/**\"\n---\ndocs rules",
+        );
+        tree.file(
+            "proj/.github/instructions/always.instructions.md",
+            b"always rules",
+        );
+        let outside = tree.file("outside/src/x.rs", b"x");
+
+        let ctx = load_instructions(&cwd, &root, &global, &[]);
+        let contents: Vec<&str> = ctx.sources.iter().map(|s| s.content.as_str()).collect();
+        assert_eq!(contents, vec!["always rules", "src rules"]);
+
+        let ctx = load_instructions(&root, &root, &global, &[PathBuf::from("docs/readme.md")]);
+        let contents: Vec<&str> = ctx.sources.iter().map(|s| s.content.as_str()).collect();
+        assert_eq!(contents, vec!["always rules", "docs rules"]);
+
+        let ctx = load_instructions(&root, &root, &global, &[outside]);
+        let contents: Vec<&str> = ctx.sources.iter().map(|s| s.content.as_str()).collect();
+        assert_eq!(contents, vec!["always rules"]);
+    }
+
+    #[test]
+    fn apply_to_supports_comma_list_and_zero_dir_glob() {
+        let tree = TempTree::new();
+        tree.dir("proj/.git");
+        let root = tree.dir("proj");
+        tree.file(
+            "proj/.github/instructions/ts.instructions.md",
+            b"---\napplyTo: \"**/*.ts, docs/**\"\n---\nts rules",
+        );
+        let global = tree.root.join("no-global");
+
+        let ctx = load_instructions(&root, &root, &global, &[PathBuf::from("main.ts")]);
+        assert_eq!(ctx.sources.len(), 1);
+
+        let ctx = load_instructions(&root, &root, &global, &[PathBuf::from("src/a.ts")]);
+        assert_eq!(ctx.sources.len(), 1);
+
+        let ctx = load_instructions(&root, &root, &global, &[PathBuf::from("src/a.rs")]);
+        assert!(ctx.sources.is_empty());
+    }
+
+    #[test]
+    fn invalid_instruction_frontmatter_warns_and_skips_file() {
+        let tree = TempTree::new();
+        tree.dir("proj/.git");
+        let root = tree.dir("proj");
+        tree.file(
+            "proj/.github/copilot-instructions.md",
+            b"---\nnot a key\n---\ncopilot",
+        );
+        tree.file("proj/.github/instructions/good.instructions.md", b"ok");
+
+        let mut warnings = Vec::new();
+        let sources =
+            discover_instructions(&root, &root, &tree.root.join("none"), &[], &mut warnings);
+
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].content, "ok");
+        assert_eq!(warnings.len(), 1);
+        assert!(
+            warnings[0].contains("copilot-instructions.md"),
+            "got: {}",
+            warnings[0]
+        );
+    }
+
+    #[test]
+    fn unreadable_instructions_entry_warns_and_continues() {
+        let tree = TempTree::new();
+        tree.dir("proj/.git");
+        let root = tree.dir("proj");
+        tree.dir("proj/.github/instructions/bad.instructions.md");
+        tree.file("proj/.github/instructions/good.instructions.md", b"ok");
+
+        let mut warnings = Vec::new();
+        let sources =
+            discover_instructions(&root, &root, &tree.root.join("none"), &[], &mut warnings);
+
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].content, "ok");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("bad.instructions.md"));
     }
 }
