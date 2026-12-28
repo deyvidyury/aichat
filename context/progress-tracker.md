@@ -148,7 +148,7 @@
 | 6.2 | Instructions: global, `copilot-instructions.md`, frontmatter e matcher `applyTo`     | B      | ✅     |
 | 6.3 | Skills nos quatro diretórios, frontmatter, projeto vence global, 500 chars          | B      | ✅     |
 | 6.4 | Bloco de contexto montado e aplicado ao system message na requisição               | B      | ✅     |
-| 6.5 | Tool built-in `skill` (`ReadOnly`) + teste da matriz de permissão                   | C      | ⬜     |
+| 6.5 | Tool built-in `skill` (`ReadOnly`) + teste da matriz de permissão                   | C      | ✅     |
 | 6.6 | Config `context_load`, env `AICHAT_CONTEXT_LOAD`, flag `--no-context`              | A      | ⬜     |
 | 6.7 | Visibilidade: linha no cabeçalho de boas vindas e comando `.context`               | B      | ⬜     |
 | 6.8 | Verificação no tablet via tmux (build release, cabeçalho, `.context`, skill)      | E      | ⬜     |
@@ -182,6 +182,7 @@ Sessão = 3–5 tarefas. A fila é declarada e aprovada na abertura (Fluxo A), n
 | S18    | 4.8 + Fluxo C do M4 | e2e no tablet ✅ |
 | M5     | 5.1–5.15 | TUI híbrida (spec 0001) fechada e verificada no tablet ✅ |
 | S19    | 6.1–6.4 | descoberta de contexto/instructions/skills + injeção do bloco (spec 0002) |
+| S20    | 6.5–6.7 | tool `skill`, liga/desliga do context load e visibilidade (spec 0002) |
 
 ---
 
