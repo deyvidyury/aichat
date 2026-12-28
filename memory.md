@@ -1,77 +1,93 @@
-# Memory — M6 contexto de sessão (spec 0002), sessão S19
+# Memory — M6 contexto de sessão (spec 0002), sessão S19 fechada
 
-Last updated: 2026-12-27 (sessão S19; 6.1–6.3 ✅; 6.4 pendente)
+Last updated: 2026-12-27 (sessão S19 fechada: 6.1–6.4 ✅; próxima sessão 6.5)
 
 ## What was built
 
-- **Sessão S19 aberta**: fila aprovada 6.1–6.4. Tracker tem seção M6 (9 tarefas), gate M6 e S19.
-- **6.1 ✅** (`80b342b`): `src/context/mod.rs` registrado em `src/main.rs` com
-  `#[cfg_attr(not(test), expect(dead_code))]` (remover quando ligado em 6.4/6.5).
-  - `project_root(cwd)` — sobe até `.git` (dir ou arquivo); sem `.git`, cwd.
-  - `load_agents_md(cwd, home, global_path)` — global + ancestrais até `home` inclusive,
-    geral → cwd; avisos via `tui::sink::errln!` (`warning:`).
-  - `load_source` — `take(MAX_FILE_BYTES + 1)`, `from_utf8_lossy`, sanitiza via
-    `tui::sanitize::sanitize`, corta em 8192 bytes em limite de char; `bytes` = metadata len.
-  - `cap_total` — 24000 chars no conteúdo dos sources (corta cauda).
-- **6.2 ✅** (`19155fd`): `frontmatter.rs`, `glob.rs`; `load_instructions(cwd, project_root,
-  global_path, files: &[PathBuf])`. Ordem: global → `.github/copilot-instructions.md` →
-  `.github/instructions/*.instructions.md` alfabético. `applyTo` só para `.github/instructions/`,
-  lista vírgula, `*`/`**`/`**/`/`?`; alvos = cwd relativo à raiz (dir com `/`; `.` na raiz) +
-  `--file` dentro da raiz. Frontmatter removido do corpo; inválido → aviso e pula.
-  Parser: aspas simples/duplas, `>`/`|`, metadata aninhado ignorado, `#`, CRLF/BOM.
-- **6.3 ✅** (`92b9819`): `SkillMeta { name, description, scope, dir }`; `LoadedContext`
-  ganhou `skills: Vec<SkillMeta>`; `load_skills(home, project_root)` descobre
-  `<base>/<dir>/SKILL.md` em `~/.agents/skills`, `~/.copilot/skills`, `<root>/.agents/skills`,
-  `<root>/.github/skills`. Frontmatter `name`/`description` (ambos obrigatórios, não vazios);
-  descrição truncada em 500 chars (499 + `…`); `SKILL.md` inválido/ilegível → aviso e pula;
-  dir sem `SKILL.md` silencioso; projeto vence global; dentro do escopo, primeiro dir vence.
-  Saída ordenada: projeto primeiro, depois global, por nome. `ContextKind::SkillMd`.
-- 30 testes no módulo `context::` (11 agents + 8 instructions/frontmatter/glob + 5 skills + 4 fm/glob
-  unit). Gate verde em 6.1–6.3: `fmt --check`, `clippy --all-targets -D warnings`,
-  `cargo test --all` (307 unit + 1 integração).
+- **Sessão S19 fechada** (fila 6.1–6.4 aprovada e concluída). Tracker tem seção M6 (9
+  tarefas), gate M6 e S19. M1–M5 ✅.
+- **6.1 ✅** (`80b342b`): `src/context/mod.rs` registro em `src/main.rs` (expect dead_code
+  removido em 6.4). `project_root(cwd)` (.git dir/arquivo), `load_agents_md(cwd, home,
+  global_path)` (global + ancestrais até `home` inclusive, geral→cwd), `load_source` (leitura
+  limitada a 8193 B, lossy UTF-8, `tui::sanitize::sanitize`, corte 8192 B em limite de char,
+  `bytes` = metadata len), `cap_total` (24000 chars no conteúdo).
+- **6.2 ✅** (`19155fd`): `src/context/frontmatter.rs` (parser stdlib: aspas, `>`/`|`,
+  metadata aninhado ignorado, `#`, CRLF/BOM), `src/context/glob.rs` (`*`, `**`, `**/`, `?`,
+  lista vírgula), `load_instructions(cwd, root, global_path, files)` (global → copilot →
+  `.github/instructions/*.instructions.md` alfabético; `applyTo` só nesses últimos; alvos
+  cwd relativo à raiz com `/` final (`.` na raiz) + `--file` dentro da raiz, URL ignorada).
+- **6.3 ✅** (`92b9819`): `SkillMeta { name, description, scope, dir }`; `LoadedContext.skills`;
+  `load_skills(home, root)` nos 4 dirs; frontmatter `name`/`description` obrigatórios;
+  descrição 500 chars (499+`…`); projeto vence global; mesmo escopo primeiro dir vence;
+  ordenação projeto→global por nome; inválido avisa e pula.
+- **6.4 ✅** (`307f3c8`): `load_context(cwd, home, root, global_agents, global_instructions,
+  files)` junta AGENTS + instructions e reaplica cap 24000; `load_current(files)` usa
+  `current_dir`, `dirs::home_dir`, `Config::local_path("AGENTS.md"/"instructions.md")`.
+  - `LoadedContext::render_block()`: preface `# Session context`, seções `## AGENTS.md: path`,
+    `## Instructions: path`, `## Skills available` (`- name [project|global]: desc` + linha
+    da tool `skill`), `[truncated]` por source, corte final em 24000 chars com
+    `[... context truncated at 24000 chars]`.
+  - `LoadedContext::apply(&mut messages)`: anexa bloco ao system message existente (depois
+    do prompt de role) ou insere system; nunca grava em sessão.
+  - `Config` ganhou `#[serde(skip)] context: LoadedContext` e `context_files: Vec<PathBuf>`;
+    `reload_context(files)`; chamado em `Config::init` (`[]`), no `main::run` com
+    `cli.file`, e em `use_session` (reabrir sessão recarrega do disco; mantém context_files).
+  - `Input::prepare_completion_data`: se `raw.1` (files) vazio usa `config.context` cacheado;
+    senão `load_current(files)` (applyTo para `--file`/`.file` do REPL); antes de
+    `patch_messages`.
+  - `serve.rs`: `self.config.context.apply(&mut messages)` depois de `parse_messages`, antes
+    de `patch_messages` (snapshot do Config carregado no init).
+  - Testes novos: bloco com sources/skills, apply após prompt de role/cria system, cap 24000
+    com aviso, aviso de truncamento, `prepare_completion_data` contém contexto e
+    `build_messages` não contém.
+- Gate final verde: `cargo fmt --check`, `clippy --all-targets -- -D warnings`,
+  `cargo test --all` (311 unit + 1 integração). Smoke `aichat --info` com skills reais do
+  usuário: 0 warnings (parser aceita todas).
 
 ## Decisions made
 
 - **Checagem arquitetural do M6** (relatório temporário em
   `C:\Users\iuri_\AppData\Local\Temp\architecture-review-20261227-2108.html`):
-  - Injeção: `context.apply(&mut messages)` ao lado de `patch_messages` em
-    `Input::prepare_completion_data` **e** `serve.rs`.
-  - `skill` (6.5): passar config/LoadedContext para `dispatch` (nada de `OnceLock`).
-  - `LoadedContext` em `Config` (`Option<Arc<LoadedContext>>`), recarregado na troca de
-    sessão/role; accessor único para injeção, `select_functions`, `.context`, boas vindas.
-- Skills: nome vem do frontmatter (não do diretório); dentro do mesmo escopo primeiro
-  diretório da lista vence (`~/.agents/skills` antes de `~/.copilot/skills`; `.agents/skills`
-  antes de `.github/skills`); projeto sempre sobrescreve global.
-- `discover` usa `path.exists()`: diretório com nome de arquivo de contexto vira erro de
-  leitura → aviso e pula (testável em Windows/Unix).
+  injeção via `LoadedContext::apply` ao lado de `patch_messages` em `Input` e `serve`;
+  `skill` (6.5) recebe config/`LoadedContext` via `dispatch` (sem `OnceLock`);
+  `LoadedContext` cacheado em `Config`, recarregado na troca de sessão/role.
+- Bloco de contexto: formato escolhido em 6.4 (ver render_block acima); problema de
+  truncamento genérico `[truncated]` (não afirma 8192 pois corte total também marca
+  `source.truncated`).
+- `--dry-run` usa `echo_messages` (não passa por `prepare_completion_data`), então não mostra
+  o bloco; não é chamada de modelo (AC-7 não exige). Pipe test segue passando.
+- Campos ainda sem leitor em produção (`LoadedContext.total_chars/truncated`,
+  `ContextSource.scope/bytes`, `SkillMeta.dir`) marcados `#[allow(dead_code)]` até 6.5/6.7.
+- `use_session` recarrega com `context_files` guardados; `Input` com files próprios
+  (`--file`/REPL `.file`) recarrega por requisição com esses paths.
 
 ## Current state
 
-- M6: 6.1 ✅, 6.2 ✅, 6.3 ✅, 6.4–6.9 ⬜. Árvore limpa após commit desta memória.
-- `context` ainda sob `expect(dead_code)`; nenhum caller real até 6.4.
-- Fila S19: só **6.4** restante.
+- M6: 6.1–6.4 ✅, 6.5–6.9 ⬜. S19 fechada e commitada (memória logo após `307f3c8`).
+- `context` ligado em `main.rs` (sem expect); cfg/flag de desligar só existem em 6.6.
+- Feature ainda NÃO tem `context_load` (sempre ligada); sem tool `skill` (6.5); sem boas
+  vindas/`.context` (6.7).
+- Commit desta memória é o último da sessão.
 
 ## Next session starts with
 
-1. `/remember restore`.
-2. B1 — aceite de **6.4**: montar o bloco de contexto e aplicar ao system message na hora da
-   requisição (AC-6, AC-7, AC-8):
-   - combinador: carregar AGENTS.md + instructions + skills (paths reais: cwd
-     `std::env::current_dir`, home `dirs::home_dir`, global `Config::local_path("AGENTS.md")` e
-     `Config::local_path("instructions.md")`, `project_root(cwd)`, files do `Input.raw.1`);
-     juntar `sources` das três categorias na ordem global AGENTS → ancestrais → global
-     instructions → projeto instructions; skills em `LoadedContext.skills`.
-   - bloco com cabeçalhos de origem (`kind` + path), aviso de corte quando cortar, cap de
-     24000 chars contando cabeçalhos (re-verificar AC-8; `cap_total` atual é por categoria).
-   - `LoadedContext::apply(&self, messages: &mut Vec<Message>)` cria/mergeia system message
-     depois do prompt de role/agente/`--prompt`; nunca gravar em sessão; chamar em
-     `Input::prepare_completion_data` e em `serve.rs` ao lado de `patch_messages`.
-   - ligar módulo em `main.rs` e remover `expect(dead_code)`.
-   - testes: request com AGENTS+instructions+skill contém bloco; sessão salva sem contexto
-     (reabrir com AGENTS novo usa conteúdo novo); role com/sem prompt; caps 8192/24000 com
-     aviso.
-3. Depois do commit de 6.4: `/remember save` (commit `memory.md`) e encerrar a sessão S19
-   (fila fechada). Próxima sessão: 6.5 (tool `skill`, classe C, security-review quick).
+1. `/remember restore`. Abrir sessão S20 (Fluxo A): declarar fila sugerida **6.5 + 6.6 + 6.7**
+   (3 tarefas: tool `skill` classe C, config/env/flag classe A, visibilidade classe B) e
+   aguardar aprovação antes de codar.
+2. B1 — aceite de **6.5** (classe C, `security-review quick` no diff):
+   - `BUILTIN_TOOLS` + `classify`: `skill` = `ReadOnly`; declarar por
+     `crate::tool::declarations()` em `tool/builtin.rs` (schema `{name: string}` req).
+   - `dispatch` passa a receber o `LoadedContext`/`&GlobalConfig` (ver decisão 6.4): `skill`
+     busca só no mapa `skills` do contexto; nunca monta path com argumento do modelo; devolve
+     `{"name","content","files"}` (corpo do `SKILL.md` + listagem relativa de `references/` e
+     `scripts/`); nome inexistente → `{"error": "unknown skill '<name>' (available: a, b, ...)"}`;
+     carga desligada (6.6) → `{"error": "context load is disabled"}`.
+   - `select_functions`: `skill` só quando contexto carregado tem skills.
+   - Testes: matriz de permissão (`ask`/`auto`, ReadOnly), unknown name, listagem de
+     references/scripts, nome com `..`/`/` não vira path.
+3. Depois 6.6: config `context_load` bool default true, env `AICHAT_CONTEXT_LOAD`, flag
+   `--no-context`; desligado = não lê arquivos, prompt byte-idêntico ao de hoje, `skill` fora
+   das funções. Depois 6.7 (boas vindas + `.context`).
 
 ## Open questions
 
@@ -79,7 +95,9 @@ Last updated: 2026-12-27 (sessão S19; 6.1–6.3 ✅; 6.4 pendente)
   `tokio::time::pause`; push/PR; sync upstream; `rust-review` incompleta; follow-ups spec 0001.
 - Spec 0002 follow-ups: `.claude/skills`, `AGENTS.md` filhas, medir bloco no tablet, segundo
   argumento na tool `skill`.
-- Formato do bloco de 6.4 ainda não decidido (nome dos cabeçalhos/aviso de corte); decidir
-  antes de codar e registrar no commit.
-- Verificar parser de frontmatter contra as skills reais de `~/.agents/skills` quando houver
-  caller (status esperado: ok; `caveman` usa `description: >`, demais 4 usam `metadata:`).
+- `LoadedContext::total_chars/truncated`/`ContextSource.bytes/scope`/`SkillMeta.dir` estão
+  `#[allow(dead_code)]`; remover quando 6.5 (`dir`) e 6.7 (contagens/bytes/scope) lerem.
+- `serve.rs` usa `self.config.context` (snapshot do init), não recarrega por request; avaliar
+  se serve deve recarregar em 6.6+.
+- `Config::init` chama `reload_context(&[])` para todas as execuções (inclusive list/info);
+  custo pequeno; se incomodar no tablet, mover para depois dos retornos de list.
