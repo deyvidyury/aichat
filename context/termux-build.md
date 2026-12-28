@@ -138,6 +138,31 @@ Resultados:
 > O `shell` tool rodou com `PREFIX` exportado no ambiente do tmux (como no app Termux);
 > `shell_interpreter` resolve `$PREFIX/bin/sh` na ausência de `$SHELL`.
 
+## Roteiro de teste (gate E do M6) — 6.8
+
+Rodado em 2026-12-27 no S12Plus (via `adb shell su -c` + tmux 3.8, viewport 100×30), sobre
+`HEAD` do M6 (`target/release/aichat` instalado em `$PREFIX/bin/aichat`, 11,118,072 B). Build
+nativo `cargo build --release` em 18m18s, exit 0. `Cargo.lock` normalizado (CRLF→LF) idêntico
+ao do dev.
+
+Fixtures de QA (removidas ao final): `~/m6-qa/` com `AGENTS.md` + skill
+`.agents/skills/m6-project-demo` (`references/guide.md`, `scripts/check.sh`), mais
+`~/.config/aichat/AGENTS.md`, `~/.config/aichat/instructions.md` e `~/.agents/skills/m6-global-demo`.
+
+Resultados:
+
+1. **Cabeçalho**: `context: 2 AGENTS.md, 1 instructions, 2 skills` entre `Welcome to` e as dicas.
+2. **`.context`**: lista `AGENTS.md [global]`, `AGENTS.md [ancestor]`, `Instructions [global]`
+   com path e bytes, as 2 skills (`m6-project-demo [project]`, `m6-global-demo [global]`) com
+   descrição curta, e `total: 202 chars`.
+3. **Turno real com tool `skill`** (DeepSeek `deepseek-chat`, `approval_mode: auto`):
+   `→ skill "{"name":"m6-project-demo"}" [ReadOnly]` → `✓ skill (0.03s, 1 line)`; resposta com
+   `M6-SKILL-OK-7319` e `references/guide.md` + `scripts/check.sh` (AC-1/4/5/11).
+4. **`--no-context`**: sem linha de contexto no cabeçalho; `.context` → `context load is
+   disabled`.
+5. **Pipe (non-TTY)**: turno real com o bloco de contexto (skill carregada, frase exata na
+   saída); stdout sem linha de contexto (AC-12). `--dry-run` imprime só o texto do usuário.
+
 ## Alternativas descartadas: Claude Code / Copilot CLI no Termux
 
 Nenhum dos dois CLIs oficiais roda no Termux sem workaround: os dois distribuem binário nativo
