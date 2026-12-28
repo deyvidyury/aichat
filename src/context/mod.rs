@@ -36,9 +36,7 @@ pub(crate) enum ContextScope {
 pub(crate) struct ContextSource {
     pub path: PathBuf,
     pub kind: ContextKind,
-    #[allow(dead_code)]
     pub scope: ContextScope,
-    #[allow(dead_code)]
     pub bytes: usize,
     pub content: String,
     pub truncated: bool,
@@ -56,9 +54,7 @@ pub(crate) struct SkillMeta {
 pub(crate) struct LoadedContext {
     pub sources: Vec<ContextSource>,
     pub skills: Vec<SkillMeta>,
-    #[allow(dead_code)]
     pub total_chars: usize,
-    #[allow(dead_code)]
     pub truncated: bool,
 }
 
@@ -477,6 +473,14 @@ fn truncate_chars(text: &str, max: usize) -> String {
     out
 }
 
+fn scope_label(scope: ContextScope) -> &'static str {
+    match scope {
+        ContextScope::Project => "project",
+        ContextScope::Global => "global",
+        ContextScope::Ancestor => "ancestor",
+    }
+}
+
 impl SkillMeta {
     /// Loads the skill body and lists files under `references/` and `scripts/`,
     /// with paths relative to the skill directory.
@@ -568,6 +572,73 @@ impl LoadedContext {
 
     pub(crate) fn find_skill(&self, name: &str) -> Option<&SkillMeta> {
         self.skills.iter().find(|skill| skill.name == name)
+    }
+
+    /// Compact welcome-header line with per-kind counts; omitted when empty.
+    pub(crate) fn summary_line(&self) -> Option<String> {
+        let agents = self
+            .sources
+            .iter()
+            .filter(|source| source.kind == ContextKind::AgentsMd)
+            .count();
+        let instructions = self
+            .sources
+            .iter()
+            .filter(|source| source.kind == ContextKind::Instructions)
+            .count();
+        let skills = self.skills.len();
+        let mut parts = Vec::new();
+        if agents > 0 {
+            parts.push(format!("{agents} AGENTS.md"));
+        }
+        if instructions > 0 {
+            parts.push(format!("{instructions} instructions"));
+        }
+        if skills > 0 {
+            parts.push(format!("{skills} skills"));
+        }
+        if parts.is_empty() {
+            None
+        } else {
+            Some(format!("context: {}", parts.join(", ")))
+        }
+    }
+
+    /// `.context` REPL output: each source with path and size, then skills.
+    pub(crate) fn render_overview(&self) -> String {
+        if self.is_empty() {
+            return "context: none loaded".to_string();
+        }
+        let mut out = String::new();
+        for source in &self.sources {
+            let label = match source.kind {
+                ContextKind::AgentsMd => "AGENTS.md",
+                ContextKind::Instructions => "Instructions",
+                ContextKind::SkillMd => "SKILL.md",
+            };
+            let scope = scope_label(source.scope);
+            let path = sanitize(&source.path.display().to_string());
+            out.push_str(&format!("{label} [{scope}]: {path} ({} B", source.bytes));
+            if source.truncated {
+                out.push_str(", truncated");
+            }
+            out.push_str(")\n");
+        }
+        for skill in &self.skills {
+            let scope = scope_label(skill.scope);
+            out.push_str(&format!(
+                "skill: {} [{}] {}\n",
+                sanitize(&skill.name),
+                scope,
+                truncate_chars(&skill.description, 100)
+            ));
+        }
+        out.push_str(&format!(
+            "total: {} chars{}",
+            self.total_chars,
+            if self.truncated { " (truncated)" } else { "" }
+        ));
+        out
     }
 
     pub(crate) fn render_block(&self) -> String {
@@ -1287,5 +1358,70 @@ mod tests {
         let system = data.messages[0].content.to_text();
         assert_eq!(system, "BASE PROMPT");
         assert_eq!(data.messages[1].content.to_text(), "hello");
+    }
+
+    #[test]
+    fn summary_line_counts_sources_and_skills() {
+        let tree = TempTree::new();
+        let (root, home, cfg) = project_context(&tree);
+        tree.file("proj/AGENTS.md", b"agents rules");
+        tree.file("proj/.github/copilot-instructions.md", b"copilot rules");
+        tree.file(
+            "home/.agents/skills/demo/SKILL.md",
+            skill_md("demo", "does demo things", "body").as_bytes(),
+        );
+        let loaded = load_context(
+            &root,
+            &home,
+            &root,
+            &cfg.join("AGENTS.md"),
+            &cfg.join("instructions.md"),
+            &[],
+        );
+        assert_eq!(
+            loaded.summary_line().as_deref(),
+            Some("context: 1 AGENTS.md, 1 instructions, 1 skills")
+        );
+        assert_eq!(LoadedContext::default().summary_line(), None);
+    }
+
+    #[test]
+    fn overview_lists_sources_with_path_and_bytes_and_short_skill_description() {
+        let tree = TempTree::new();
+        let (root, home, cfg) = project_context(&tree);
+        tree.file("proj/AGENTS.md", b"agents rules");
+        let long = "x".repeat(200);
+        tree.file(
+            "proj/.github/skills/long/SKILL.md",
+            skill_md("long", &long, "body").as_bytes(),
+        );
+        let loaded = load_context(
+            &root,
+            &home,
+            &root,
+            &cfg.join("AGENTS.md"),
+            &cfg.join("instructions.md"),
+            &[],
+        );
+        let overview = loaded.render_overview();
+        let agents_path = sanitize(&root.join("AGENTS.md").display().to_string());
+        assert!(
+            overview.contains(&format!("AGENTS.md [ancestor]: {agents_path} (12 B)")),
+            "got:\n{overview}"
+        );
+        assert!(
+            overview.contains(&format!("skill: long [project] {}", "x".repeat(99))),
+            "got:\n{overview}"
+        );
+        assert!(
+            overview.contains("…"),
+            "short description must be cut with …"
+        );
+        assert!(overview.contains("total: "), "got:\n{overview}");
+
+        assert_eq!(
+            LoadedContext::default().render_overview(),
+            "context: none loaded"
+        );
     }
 }

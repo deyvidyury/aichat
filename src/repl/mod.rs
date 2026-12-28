@@ -24,10 +24,15 @@ use anyhow::{bail, Context, Result};
 use fancy_regex::Regex;
 use std::sync::LazyLock;
 
-static REPL_COMMANDS: LazyLock<[ReplCommand; 36]> = LazyLock::new(|| {
+static REPL_COMMANDS: LazyLock<[ReplCommand; 37]> = LazyLock::new(|| {
     [
         ReplCommand::new(".help", "Show this help guide", AssertState::pass()),
         ReplCommand::new(".info", "Show system info", AssertState::pass()),
+        ReplCommand::new(
+            ".context",
+            "Show loaded context files and skills",
+            AssertState::pass(),
+        ),
         ReplCommand::new(
             ".edit config",
             "Modify configuration file",
@@ -205,8 +210,20 @@ impl Repl {
     }
 
     pub async fn run(&mut self) -> Result<()> {
-        let state = self.config.read().state();
-        if let Some(header) = crate::tui::welcome::welcome_header(*IS_STDOUT_TERMINAL, state) {
+        let (state, context_summary) = {
+            let guard = self.config.read();
+            let summary = if guard.context_load {
+                guard.context.summary_line()
+            } else {
+                None
+            };
+            (guard.state(), summary)
+        };
+        if let Some(header) = crate::tui::welcome::welcome_header(
+            *IS_STDOUT_TERMINAL,
+            state,
+            context_summary.as_deref(),
+        ) {
             outln!("{header}");
         }
 
@@ -308,6 +325,14 @@ pub async fn run_repl_command(
         Some((cmd, args)) => match cmd {
             ".help" => {
                 dump_repl_help();
+            }
+            ".context" => {
+                let guard = config.read();
+                if !guard.context_load {
+                    outln!("context load is disabled");
+                } else {
+                    outln!("{}", guard.context.render_overview());
+                }
             }
             ".info" => match args {
                 Some("role") => {
@@ -793,6 +818,31 @@ mod tests {
         // The SIGINT handler is installed on this exact signal in main.rs; the
         // REPL must share it so Ctrl+C during a tool also aborts the turn.
         assert!(Arc::ptr_eq(&repl.abort_signal, &signal));
+    }
+
+    #[tokio::test]
+    async fn context_command_prints_overview_or_disabled_message() {
+        let _lock = crate::tui::sink::tests_support::TEST_LOCK.lock().await;
+        let signal = create_abort_signal();
+
+        let config = Arc::new(RwLock::new(Config::default()));
+        crate::tui::sink::begin_capture();
+        run_repl_command(&config, signal.clone(), ".context")
+            .await
+            .unwrap();
+        let (transcript, _) = crate::tui::sink::snapshot();
+        crate::tui::sink::end_capture();
+        assert_eq!(transcript, "context: none loaded\n\n");
+
+        let config = Arc::new(RwLock::new(Config {
+            context_load: false,
+            ..Default::default()
+        }));
+        crate::tui::sink::begin_capture();
+        run_repl_command(&config, signal, ".context").await.unwrap();
+        let (transcript, _) = crate::tui::sink::snapshot();
+        crate::tui::sink::end_capture();
+        assert_eq!(transcript, "context load is disabled\n\n");
     }
 
     #[test]
