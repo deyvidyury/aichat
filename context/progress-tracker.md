@@ -29,6 +29,7 @@
 | M2    | `improve-codebase-architecture` (antes), `security-review full`, `review`        |
 | M3    | `improve-codebase-architecture` (antes), `review`                                |
 | M4    | `termux-environment`, `background-processes`, `security-review quick`, `review`  |
+| M6    | `improve-codebase-architecture` (antes), `rust-testing`, `security-review quick` (6.5), `review` |
 
 `property-based-testing` é opcional em M2 (matriz de permissão), condicionada a `ponytail`.
 `rust-review` está instalada incompleta — não usar. Skills que **não** se aplicam:
@@ -139,6 +140,20 @@
 | 5.14 | Docs: `context/ui-*.md`, `architecture.md`, `AGENTS.md`                       | A      | ✅     |
 | 5.15 | Verificação no tablet: build release, tmux, CPU idle, tela cheia, aprovação   | E      | ✅     |
 
+## M6 — Contexto de sessão (spec 0002) 🔄
+
+| #   | Tarefa                                                                              | Classe | Status |
+| --- | ----------------------------------------------------------------------------------- | ------ | ------ |
+| 6.1 | `src/context/`: raiz do projeto, AGENTS.md global + ancestrais, sanitização e caps  | B      | ✅     |
+| 6.2 | Instructions: global, `copilot-instructions.md`, frontmatter e matcher `applyTo`     | B      | ⬜     |
+| 6.3 | Skills nos quatro diretórios, frontmatter, projeto vence global, 500 chars          | B      | ⬜     |
+| 6.4 | Bloco de contexto montado e aplicado ao system message na requisição               | B      | ⬜     |
+| 6.5 | Tool built-in `skill` (`ReadOnly`) + teste da matriz de permissão                   | C      | ⬜     |
+| 6.6 | Config `context_load`, env `AICHAT_CONTEXT_LOAD`, flag `--no-context`              | A      | ⬜     |
+| 6.7 | Visibilidade: linha no cabeçalho de boas vindas e comando `.context`               | B      | ⬜     |
+| 6.8 | Verificação no tablet via tmux (build release, cabeçalho, `.context`, skill)      | E      | ⬜     |
+| 6.9 | Docs: `config.example.yaml`, `AGENTS.md`, `architecture.md`, `ui-registry.md`      | A      | ⬜     |
+
 ---
 
 ## Fila de sessões sugerida
@@ -166,6 +181,7 @@ Sessão = 3–5 tarefas. A fila é declarada e aprovada na abertura (Fluxo A), n
 | S17    | 4.5–4.7 | docs e config |
 | S18    | 4.8 + Fluxo C do M4 | e2e no tablet ✅ |
 | M5     | 5.1–5.15 | TUI híbrida (spec 0001) fechada e verificada no tablet ✅ |
+| S19    | 6.1–6.4 | descoberta de contexto/instructions/skills + injeção do bloco (spec 0002) |
 
 ---
 

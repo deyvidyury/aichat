@@ -2,6 +2,8 @@ mod agent;
 mod cli;
 mod client;
 mod config;
+#[cfg_attr(not(test), expect(dead_code))]
+mod context;
 mod function;
 mod rag;
 mod render;
