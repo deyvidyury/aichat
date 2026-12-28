@@ -1,6 +1,6 @@
 # Progress Tracker — Harness de Agente
 
-Última atualização: 2026-12-27 (M5 fechado — spec 0001)
+Última atualização: 2026-12-27 (M6 fechado — spec 0002)
 
 ## Legenda
 
@@ -140,7 +140,7 @@
 | 5.14 | Docs: `context/ui-*.md`, `architecture.md`, `AGENTS.md`                       | A      | ✅     |
 | 5.15 | Verificação no tablet: build release, tmux, CPU idle, tela cheia, aprovação   | E      | ✅     |
 
-## M6 — Contexto de sessão (spec 0002) 🔄
+## M6 — Contexto de sessão (spec 0002) ✅
 
 | #   | Tarefa                                                                              | Classe | Status |
 | --- | ----------------------------------------------------------------------------------- | ------ | ------ |
@@ -183,6 +183,7 @@ Sessão = 3–5 tarefas. A fila é declarada e aprovada na abertura (Fluxo A), n
 | M5     | 5.1–5.15 | TUI híbrida (spec 0001) fechada e verificada no tablet ✅ |
 | S19    | 6.1–6.4 | descoberta de contexto/instructions/skills + injeção do bloco (spec 0002) |
 | S20    | 6.5–6.7 | tool `skill`, liga/desliga do context load e visibilidade (spec 0002) |
+| S21    | 6.8–6.9 + Fluxo C do M6 | verificação no tablet e docs; marco M6 fechado ✅ |
 
 ---
 

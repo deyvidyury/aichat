@@ -28,8 +28,8 @@ execução confiável e modos de permissão/aprovação. Alvo: Termux no tablet 
 
 ## Prioridades (ordem)
 
-> **Estado:** M1–M5 fechados. M5 (TUI híbrida, `docs/specs/0001-hybrid-terminal-ui/`) fechou em
-> 2026-12-27 com 5.1–5.15 ✅. Acompanhe em `context/progress-tracker.md`.
+> **Estado:** M1–M6 fechados. M6 (contexto de sessão, `docs/specs/0002-project-context-instructions-skills.md`)
+> fechou em 2026-12-27 com 6.1–6.9 ✅. Acompanhe em `context/progress-tracker.md`.
 
 1. **Interrupt/kill.** ✅ (M1) Hoje Ctrl+C cancela o stream, mas não mata de forma confiável o
    processo filho de um tool em execução. Corrigir primeiro: handler de sinal que cancela o
