@@ -89,6 +89,10 @@ const BUILTIN_TOOLS: &[ToolSpec] = &[
         name: "todo_write",
         class: RiskClass::ReadOnly,
     },
+    ToolSpec {
+        name: "skill",
+        class: RiskClass::ReadOnly,
+    },
 ];
 
 pub(crate) fn classify(name: &str) -> RiskClass {
@@ -154,6 +158,7 @@ mod tests {
         assert_eq!(classify("shell"), RiskClass::Shell);
         assert_eq!(classify("http_fetch"), RiskClass::Network);
         assert_eq!(classify("todo_write"), RiskClass::ReadOnly);
+        assert_eq!(classify("skill"), RiskClass::ReadOnly);
     }
 
     #[test]
@@ -162,6 +167,15 @@ mod tests {
         let class = classify("todo_write");
         assert_eq!(decide(ApprovalMode::Auto, class, false), Decision::Allow);
         assert_eq!(decide(ApprovalMode::Ask, class, false), Decision::Ask);
+    }
+
+    #[test]
+    fn skill_passes_readonly_gate_in_auto_and_prompts_in_ask() {
+        use crate::tool::permission::{decide, ApprovalMode, Decision};
+        let class = classify("skill");
+        assert_eq!(decide(ApprovalMode::Auto, class, false), Decision::Allow);
+        assert_eq!(decide(ApprovalMode::Ask, class, false), Decision::Ask);
+        assert_eq!(decide(ApprovalMode::Yolo, class, false), Decision::Allow);
     }
 
     #[test]

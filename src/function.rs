@@ -206,7 +206,7 @@ impl ToolCall {
         } else {
             None
         };
-        let result = match dispatch(&self.name, &json_data).await {
+        let result = match dispatch(&self.name, &json_data, config).await {
             Some(Ok(result)) => truncate_value(result, config.read().max_tool_output),
             Some(Err(err)) => Err(err),
             None => self.eval_external(config, abort_signal, json_data).await,

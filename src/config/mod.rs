@@ -1750,9 +1750,15 @@ impl Config {
 
             // Built-ins are exposed whenever function calling is on. Internal
             // roles must keep plain-text output, so they only get them in an
-            // agent.
+            // agent. `skill` only appears when the loaded context has skills.
             if self.agent.is_some() || !is_internal_role(role.name()) {
-                functions.extend(crate::tool::declarations().iter().cloned());
+                let has_skills = !self.context.skills.is_empty();
+                functions.extend(
+                    crate::tool::declarations()
+                        .iter()
+                        .filter(|decl| decl.name != "skill" || has_skills)
+                        .cloned(),
+                );
             }
         };
         if functions.is_empty() {
@@ -2848,6 +2854,33 @@ mod tests {
     fn select_functions_keeps_builtins_for_tools_role() {
         let names = declared_names(&Role::new("%functions%", "prompt"));
         assert!(names.contains(&"fs_read".to_string()), "got: {names:?}");
+    }
+
+    #[test]
+    fn select_functions_exposes_skill_only_when_context_has_skills() {
+        let role = Role::default();
+        let names = declared_names(&role);
+        assert!(!names.contains(&"skill".to_string()), "got: {names:?}");
+
+        let config = Config {
+            context: crate::context::LoadedContext {
+                skills: vec![crate::context::SkillMeta {
+                    name: "demo".to_string(),
+                    description: "demo skill".to_string(),
+                    scope: crate::context::ContextScope::Project,
+                    dir: std::path::PathBuf::from("."),
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let names: Vec<String> = config
+            .select_functions(&role)
+            .unwrap()
+            .into_iter()
+            .map(|v| v.name)
+            .collect();
+        assert!(names.contains(&"skill".to_string()), "got: {names:?}");
     }
 
     #[test]

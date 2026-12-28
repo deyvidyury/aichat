@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 
+use crate::config::GlobalConfig;
 use crate::function::{FunctionDeclaration, JsonSchema};
 use crate::tool::exec::run_child_capture;
 use crate::tui::todos::{TodoItem, TodoStatus};
@@ -131,6 +132,14 @@ static DECLARATIONS: LazyLock<Vec<FunctionDeclaration>> = LazyLock::new(|| {
                 &["todos"],
             ),
         ),
+        decl(
+            "skill",
+            "Load the full instructions of a skill listed in the session context. Returns the SKILL.md body and the files under its references/ and scripts/ directories.",
+            object_param(
+                &[("name", string_param("Name of the skill to load."))],
+                &["name"],
+            ),
+        ),
     ]
 });
 
@@ -152,7 +161,11 @@ const DEFAULT_HTTP_FETCH_MAX: usize = 200_000;
 /// Runs a built-in tool by name. Returns `None` when `name` is not a built-in,
 /// so the caller falls back to an external tool; the permission decision lives
 /// in `tool::permission` and is applied by the caller before dispatching.
-pub(crate) async fn dispatch(name: &str, args: &Value) -> Option<Result<Value>> {
+pub(crate) async fn dispatch(
+    name: &str,
+    args: &Value,
+    config: &GlobalConfig,
+) -> Option<Result<Value>> {
     match name {
         "fs_read" => Some(fs_read(args).await),
         "fs_list" => Some(fs_list(args).await),
@@ -164,7 +177,38 @@ pub(crate) async fn dispatch(name: &str, args: &Value) -> Option<Result<Value>> 
         "shell" => Some(shell(args).await),
         "http_fetch" => Some(http_fetch(args).await),
         "todo_write" => Some(Ok(todo_write(args))),
+        "skill" => Some(Ok(skill(args, config))),
         _ => None,
+    }
+}
+
+fn skill(args: &Value, config: &GlobalConfig) -> Value {
+    let Some(name) = args.get("name").and_then(Value::as_str) else {
+        return json!({ "error": "skill: expected a string 'name'" });
+    };
+    let config = config.read();
+    let Some(meta) = config.context.find_skill(name) else {
+        let available: Vec<&str> = config
+            .context
+            .skills
+            .iter()
+            .map(|skill| skill.name.as_str())
+            .collect();
+        let available = if available.is_empty() {
+            "none".to_string()
+        } else {
+            available.join(", ")
+        };
+        let name = crate::tui::sanitize::sanitize(name);
+        return json!({ "error": format!("unknown skill '{name}' (available: {available})") });
+    };
+    match meta.load() {
+        Ok((content, files)) => json!({
+            "name": meta.name,
+            "content": content,
+            "files": files,
+        }),
+        Err(err) => json!({ "error": err }),
     }
 }
 
@@ -745,11 +789,19 @@ fn scalar(type_value: &str, description: &str) -> JsonSchema {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::Arc;
 
+    use parking_lot::RwLock;
     use serde_json::json;
     use uuid::Uuid;
 
     use super::*;
+    use crate::config::Config;
+    use crate::context::{ContextScope, LoadedContext, SkillMeta};
+
+    fn test_config() -> GlobalConfig {
+        Arc::new(RwLock::new(Config::default()))
+    }
 
     /// A unique directory under the working directory, so `resolve_tool_path`
     /// accepts it; removed on drop.
@@ -791,7 +843,7 @@ mod tests {
 
     #[test]
     fn declarations_are_well_formed() {
-        assert_eq!(declarations().len(), 10);
+        assert_eq!(declarations().len(), 11);
         for decl in declarations() {
             assert!(
                 !decl.description.is_empty(),
@@ -822,10 +874,14 @@ mod tests {
         let dir = TestDir::new();
         let file = dir.write("hello.txt", "hello world");
 
-        let result = dispatch("fs_read", &json!({ "path": file.to_string_lossy() }))
-            .await
-            .unwrap()
-            .unwrap();
+        let result = dispatch(
+            "fs_read",
+            &json!({ "path": file.to_string_lossy() }),
+            &test_config(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(result, json!("hello world"));
     }
 
@@ -874,6 +930,7 @@ mod tests {
         let result = dispatch(
             "fs_write",
             &json!({ "path": file.to_string_lossy(), "content": "after" }),
+            &test_config(),
         )
         .await
         .unwrap()
@@ -949,6 +1006,7 @@ mod tests {
         let result = dispatch(
             "fs_edit",
             &json!({ "path": file.to_string_lossy(), "search": "world", "replace": "there" }),
+            &test_config(),
         )
         .await
         .unwrap()
@@ -1015,10 +1073,14 @@ mod tests {
         let dir = TestDir::new();
         let file = dir.write("gone.txt", "bye");
 
-        let result = dispatch("fs_rm", &json!({ "path": file.to_string_lossy() }))
-            .await
-            .unwrap()
-            .unwrap();
+        let result = dispatch(
+            "fs_rm",
+            &json!({ "path": file.to_string_lossy() }),
+            &test_config(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(result["removed"], "file");
         assert!(!file.exists());
     }
@@ -1071,10 +1133,14 @@ mod tests {
         dir.write("a.txt", "a");
         fs::create_dir(dir.0.join("sub")).unwrap();
 
-        let result = dispatch("fs_list", &json!({ "path": dir.0.to_string_lossy() }))
-            .await
-            .unwrap()
-            .unwrap();
+        let result = dispatch(
+            "fs_list",
+            &json!({ "path": dir.0.to_string_lossy() }),
+            &test_config(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         let entries = result.as_array().unwrap();
         let names: Vec<&str> = entries
             .iter()
@@ -1115,10 +1181,14 @@ mod tests {
         let dir = TestDir::new();
         let file = dir.write("data.txt", "hello world");
 
-        let result = dispatch("fs_stat", &json!({ "path": file.to_string_lossy() }))
-            .await
-            .unwrap()
-            .unwrap();
+        let result = dispatch(
+            "fs_stat",
+            &json!({ "path": file.to_string_lossy() }),
+            &test_config(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(result["type"], "file");
         assert_eq!(result["size"], 11);
         assert_eq!(result["is_file"], true);
@@ -1163,6 +1233,7 @@ mod tests {
         let result = dispatch(
             "fs_search",
             &json!({ "path": dir.0.to_string_lossy(), "pattern": "foo" }),
+            &test_config(),
         )
         .await
         .unwrap()
@@ -1232,7 +1303,9 @@ mod tests {
 
     #[tokio::test]
     async fn dispatch_returns_none_for_unknown_tool() {
-        assert!(dispatch("not_a_builtin", &json!({})).await.is_none());
+        assert!(dispatch("not_a_builtin", &json!({}), &test_config())
+            .await
+            .is_none());
     }
 
     #[tokio::test]
@@ -1419,10 +1492,130 @@ mod tests {
     #[tokio::test]
     async fn dispatch_routes_todo_write_and_returns_json_errors() {
         let args = json!({ "todos": [{ "content": "x", "status": "blocked" }] });
-        let result = dispatch("todo_write", &args).await.unwrap().unwrap();
+        let result = dispatch("todo_write", &args, &test_config())
+            .await
+            .unwrap()
+            .unwrap();
         assert!(result["error"]
             .as_str()
             .unwrap()
             .contains("item 0 needs a status"));
+    }
+
+    fn skill_config(skill: SkillMeta) -> GlobalConfig {
+        Arc::new(RwLock::new(Config {
+            context: LoadedContext {
+                skills: vec![skill],
+                ..Default::default()
+            },
+            ..Default::default()
+        }))
+    }
+
+    fn demo_skill(dir: &Path) -> SkillMeta {
+        SkillMeta {
+            name: "demo".to_string(),
+            description: "does demo things".to_string(),
+            scope: ContextScope::Project,
+            dir: dir.to_path_buf(),
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatch_routes_skill_to_body_and_listed_files() {
+        let tree = TestDir::new();
+        let skill_dir = tree.0.join("demo");
+        fs::create_dir_all(skill_dir.join("references").join("sub")).unwrap();
+        fs::create_dir_all(skill_dir.join("scripts")).unwrap();
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: demo\ndescription: does demo things\n---\nUse the demo body.\n",
+        )
+        .unwrap();
+        fs::write(skill_dir.join("references").join("guide.md"), "x").unwrap();
+        fs::write(
+            skill_dir.join("references").join("sub").join("more.md"),
+            "x",
+        )
+        .unwrap();
+        fs::write(skill_dir.join("scripts").join("check.sh"), "x").unwrap();
+        fs::write(skill_dir.join("notes.txt"), "ignored").unwrap();
+        let config = skill_config(demo_skill(&skill_dir));
+
+        let result = dispatch("skill", &json!({ "name": "demo" }), &config)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result["name"], json!("demo"));
+        assert_eq!(result["content"], json!("Use the demo body."));
+        assert_eq!(
+            result["files"],
+            json!([
+                "references/guide.md",
+                "references/sub/more.md",
+                "scripts/check.sh"
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn skill_unknown_name_lists_available_and_never_joins_a_path() {
+        let tree = TestDir::new();
+        let skill_dir = tree.0.join("demo");
+        fs::create_dir_all(&skill_dir).unwrap();
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: demo\ndescription: does demo things\n---\nbody\n",
+        )
+        .unwrap();
+        let config = skill_config(demo_skill(&skill_dir));
+
+        for name in ["nope", "demo/SKILL.md", "../demo"] {
+            let result = dispatch("skill", &json!({ "name": name }), &config)
+                .await
+                .unwrap()
+                .unwrap();
+            let error = result["error"].as_str().unwrap();
+            assert_eq!(
+                error,
+                format!("unknown skill '{name}' (available: demo)"),
+                "got: {error}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn skill_without_valid_name_returns_json_error() {
+        let tree = TestDir::new();
+        let skill_dir = tree.0.join("demo");
+        fs::create_dir_all(&skill_dir).unwrap();
+        let config = skill_config(demo_skill(&skill_dir));
+        for args in [json!({}), json!({ "name": 1 })] {
+            let result = dispatch("skill", &args, &config).await.unwrap().unwrap();
+            assert!(result["error"].as_str().unwrap().contains("name"));
+        }
+    }
+
+    #[tokio::test]
+    async fn skill_body_is_sanitized_and_truncated() {
+        let tree = TestDir::new();
+        let skill_dir = tree.0.join("demo");
+        fs::create_dir_all(&skill_dir).unwrap();
+        let body = format!("hello\x1b[2J{}", "x".repeat(9000));
+        fs::write(
+            skill_dir.join("SKILL.md"),
+            format!("---\nname: demo\ndescription: d\n---\n{body}"),
+        )
+        .unwrap();
+        let config = skill_config(demo_skill(&skill_dir));
+
+        let result = dispatch("skill", &json!({ "name": "demo" }), &config)
+            .await
+            .unwrap()
+            .unwrap();
+        let content = result["content"].as_str().unwrap();
+        assert!(!content.contains('\x1b'), "escape leaked");
+        assert!(content.ends_with("[truncated]"), "got tail: {content:?}");
+        assert!(content.len() <= crate::context::MAX_FILE_BYTES + 32);
     }
 }

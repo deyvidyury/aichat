@@ -49,7 +49,6 @@ pub(crate) struct SkillMeta {
     pub name: String,
     pub description: String,
     pub scope: ContextScope,
-    #[allow(dead_code)]
     pub dir: PathBuf,
 }
 
@@ -478,6 +477,48 @@ fn truncate_chars(text: &str, max: usize) -> String {
     out
 }
 
+impl SkillMeta {
+    /// Loads the skill body and lists files under `references/` and `scripts/`,
+    /// with paths relative to the skill directory.
+    pub(crate) fn load(&self) -> Result<(String, Vec<String>), String> {
+        let path = self.dir.join("SKILL.md");
+        let source = load_source(&path, ContextKind::SkillMd, self.scope)?;
+        let (_, body) = parse_frontmatter(&source.content)
+            .map_err(|err| format!("invalid frontmatter in {}: {err}", path.display()))?;
+        let mut content = body.trim().to_string();
+        if source.truncated {
+            content.push_str("\n[truncated]");
+        }
+        let mut files = Vec::new();
+        for sub in ["references", "scripts"] {
+            collect_skill_files(&self.dir.join(sub), sub, &mut files);
+        }
+        Ok((content, files))
+    }
+}
+
+fn collect_skill_files(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.filter_map(|entry| entry.ok()).collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let rel = format!("{prefix}/{name}");
+        if file_type.is_dir() {
+            collect_skill_files(&entry.path(), &rel, out);
+        } else {
+            out.push(rel);
+        }
+    }
+}
+
 pub(crate) fn load_context(
     cwd: &Path,
     home: &Path,
@@ -523,6 +564,10 @@ const TRUNCATION_NOTICE: &str = "\n[... context truncated at 24000 chars]\n";
 impl LoadedContext {
     pub(crate) fn is_empty(&self) -> bool {
         self.sources.is_empty() && self.skills.is_empty()
+    }
+
+    pub(crate) fn find_skill(&self, name: &str) -> Option<&SkillMeta> {
+        self.skills.iter().find(|skill| skill.name == name)
     }
 
     pub(crate) fn render_block(&self) -> String {
