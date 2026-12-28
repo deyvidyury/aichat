@@ -14,11 +14,13 @@ use frontmatter::parse_frontmatter;
 
 pub(crate) const MAX_FILE_BYTES: usize = 8192;
 pub(crate) const MAX_BLOCK_CHARS: usize = 24000;
+pub(crate) const MAX_SKILL_DESCRIPTION_CHARS: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContextKind {
     AgentsMd,
     Instructions,
+    SkillMd,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,9 +40,18 @@ pub(crate) struct ContextSource {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SkillMeta {
+    pub name: String,
+    pub description: String,
+    pub scope: ContextScope,
+    pub dir: PathBuf,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct LoadedContext {
     pub sources: Vec<ContextSource>,
+    pub skills: Vec<SkillMeta>,
     pub total_chars: usize,
     pub truncated: bool,
 }
@@ -71,6 +82,7 @@ fn finish(mut sources: Vec<ContextSource>) -> LoadedContext {
     cap_total(&mut sources, &mut total_chars, &mut truncated);
     LoadedContext {
         sources,
+        skills: Vec::new(),
         total_chars,
         truncated,
     }
@@ -337,6 +349,122 @@ fn normalize_path(path: &Path) -> PathBuf {
             other => out.push(other.as_os_str()),
         }
     }
+    out
+}
+
+pub(crate) fn load_skills(home: &Path, project_root: &Path) -> LoadedContext {
+    let mut warnings = Vec::new();
+    let mut skills = discover_skills(home, project_root, &mut warnings);
+    for warning in &warnings {
+        errln!("warning: {warning}");
+    }
+    skills.sort_by(|a, b| {
+        let a_project = a.scope == ContextScope::Project;
+        let b_project = b.scope == ContextScope::Project;
+        b_project.cmp(&a_project).then_with(|| a.name.cmp(&b.name))
+    });
+    LoadedContext {
+        skills,
+        ..LoadedContext::default()
+    }
+}
+
+fn discover_skills(home: &Path, project_root: &Path, warnings: &mut Vec<String>) -> Vec<SkillMeta> {
+    let global_dirs = [
+        home.join(".agents").join("skills"),
+        home.join(".copilot").join("skills"),
+    ];
+    let project_dirs = [
+        project_root.join(".agents").join("skills"),
+        project_root.join(".github").join("skills"),
+    ];
+    let mut map = HashMap::new();
+    for (dirs, scope) in [
+        (&global_dirs, ContextScope::Global),
+        (&project_dirs, ContextScope::Project),
+    ] {
+        for base in dirs {
+            collect_skills(base, scope, &mut map, warnings);
+        }
+    }
+    map.into_values().collect()
+}
+
+fn collect_skills(
+    base: &Path,
+    scope: ContextScope,
+    map: &mut HashMap<String, SkillMeta>,
+    warnings: &mut Vec<String>,
+) {
+    let entries = match fs::read_dir(base) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+        Err(err) => {
+            warnings.push(format!("failed to read {}: {err}", base.display()));
+            return;
+        }
+    };
+    let mut dirs = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => {
+                let path = entry.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                }
+            }
+            Err(err) => warnings.push(format!("failed to read {}: {err}", base.display())),
+        }
+    }
+    dirs.sort();
+    for dir in dirs {
+        let skill_md = dir.join("SKILL.md");
+        if !skill_md.exists() {
+            continue;
+        }
+        match load_skill(&skill_md, scope, &dir) {
+            Ok(skill) => {
+                let replace = match map.get(&skill.name) {
+                    None => true,
+                    Some(existing) => {
+                        scope == ContextScope::Project && existing.scope != ContextScope::Project
+                    }
+                };
+                if replace {
+                    map.insert(skill.name.clone(), skill);
+                }
+            }
+            Err(err) => warnings.push(err),
+        }
+    }
+}
+
+fn load_skill(skill_md: &Path, scope: ContextScope, dir: &Path) -> Result<SkillMeta, String> {
+    let source = load_source(skill_md, ContextKind::SkillMd, scope)?;
+    let (meta, _body) = parse_frontmatter(&source.content)
+        .map_err(|err| format!("invalid frontmatter in {}: {err}", skill_md.display()))?;
+    let name = meta.get("name").map(|s| s.trim()).unwrap_or("");
+    let description = meta.get("description").map(|s| s.trim()).unwrap_or("");
+    if name.is_empty() || description.is_empty() {
+        return Err(format!(
+            "ignored {}: missing name or description",
+            skill_md.display()
+        ));
+    }
+    Ok(SkillMeta {
+        name: name.to_string(),
+        description: truncate_chars(description, MAX_SKILL_DESCRIPTION_CHARS),
+        scope,
+        dir: dir.to_path_buf(),
+    })
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
     out
 }
 
@@ -684,5 +812,121 @@ mod tests {
         assert_eq!(sources[0].content, "ok");
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("bad.instructions.md"));
+    }
+
+    fn skill_md(name: &str, description: &str, body: &str) -> String {
+        format!("---\nname: {name}\ndescription: {description}\n---\n{body}")
+    }
+
+    #[test]
+    fn skills_are_discovered_in_four_dirs_and_sorted() {
+        let tree = TempTree::new();
+        let home = tree.dir("home");
+        let root = tree.dir("proj");
+        tree.file(
+            "home/.agents/skills/zeta/SKILL.md",
+            skill_md("zeta", "global zeta", "body").as_bytes(),
+        );
+        tree.file(
+            "home/.copilot/skills/alpha/SKILL.md",
+            skill_md("alpha", "global alpha", "body").as_bytes(),
+        );
+        tree.file(
+            "proj/.agents/skills/beta/SKILL.md",
+            skill_md("beta", "project beta", "body").as_bytes(),
+        );
+        tree.file(
+            "proj/.github/skills/gamma/SKILL.md",
+            skill_md("gamma", "project gamma", "body").as_bytes(),
+        );
+        tree.file("proj/.agents/skills/notes/README.md", b"not a skill");
+
+        let ctx = load_skills(&home, &root);
+
+        let names: Vec<&str> = ctx.skills.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, vec!["beta", "gamma", "alpha", "zeta"]);
+        assert_eq!(ctx.skills[0].scope, ContextScope::Project);
+        assert_eq!(ctx.skills[2].scope, ContextScope::Global);
+        assert_eq!(ctx.skills[0].dir, tree.dir("proj/.agents/skills/beta"));
+        assert_eq!(ctx.skills[2].dir, tree.dir("home/.copilot/skills/alpha"));
+    }
+
+    #[test]
+    fn project_skill_wins_over_global_with_same_name() {
+        let tree = TempTree::new();
+        let home = tree.dir("home");
+        let root = tree.dir("proj");
+        tree.file(
+            "home/.agents/skills/shared/SKILL.md",
+            skill_md("shared", "from global", "global body").as_bytes(),
+        );
+        tree.file(
+            "proj/.github/skills/shared/SKILL.md",
+            skill_md("shared", "from project", "project body").as_bytes(),
+        );
+
+        let ctx = load_skills(&home, &root);
+
+        assert_eq!(ctx.skills.len(), 1);
+        assert_eq!(ctx.skills[0].description, "from project");
+        assert_eq!(ctx.skills[0].scope, ContextScope::Project);
+    }
+
+    #[test]
+    fn skill_description_is_capped_at_500_chars() {
+        let tree = TempTree::new();
+        let home = tree.dir("home");
+        let root = tree.dir("proj");
+        let long = "x".repeat(600);
+        tree.file(
+            "home/.agents/skills/long/SKILL.md",
+            skill_md("long", &long, "body").as_bytes(),
+        );
+
+        let ctx = load_skills(&home, &root);
+
+        let description = &ctx.skills[0].description;
+        assert_eq!(description.chars().count(), MAX_SKILL_DESCRIPTION_CHARS);
+        assert!(description.ends_with('…'));
+    }
+
+    #[test]
+    fn invalid_skills_are_warned_and_skipped() {
+        let tree = TempTree::new();
+        let home = tree.dir("home");
+        let root = tree.dir("proj");
+        tree.file("home/.agents/skills/bad/SKILL.md", b"---\nno colon\n---\n");
+        tree.file(
+            "home/.agents/skills/noname/SKILL.md",
+            b"---\ndescription: only description\n---\n",
+        );
+        tree.file(
+            "home/.agents/skills/nodesc/SKILL.md",
+            b"---\nname: nodesc\n---\n",
+        );
+        tree.dir("home/.agents/skills/unreadable/SKILL.md");
+        tree.file(
+            "home/.agents/skills/good/SKILL.md",
+            skill_md("good", "works", "body").as_bytes(),
+        );
+
+        let mut warnings = Vec::new();
+        let skills = discover_skills(&home, &root, &mut warnings);
+
+        assert_eq!(skills.len(), 1);
+        assert_eq!(skills[0].name, "good");
+        assert_eq!(warnings.len(), 4);
+    }
+
+    #[test]
+    fn skills_without_roots_are_empty() {
+        let tree = TempTree::new();
+        let home = tree.dir("home");
+        let root = tree.dir("proj");
+
+        let ctx = load_skills(&home, &root);
+
+        assert!(ctx.skills.is_empty());
+        assert!(ctx.sources.is_empty());
     }
 }

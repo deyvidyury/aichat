@@ -146,7 +146,7 @@
 | --- | ----------------------------------------------------------------------------------- | ------ | ------ |
 | 6.1 | `src/context/`: raiz do projeto, AGENTS.md global + ancestrais, sanitização e caps  | B      | ✅     |
 | 6.2 | Instructions: global, `copilot-instructions.md`, frontmatter e matcher `applyTo`     | B      | ✅     |
-| 6.3 | Skills nos quatro diretórios, frontmatter, projeto vence global, 500 chars          | B      | ⬜     |
+| 6.3 | Skills nos quatro diretórios, frontmatter, projeto vence global, 500 chars          | B      | ✅     |
 | 6.4 | Bloco de contexto montado e aplicado ao system message na requisição               | B      | ⬜     |
 | 6.5 | Tool built-in `skill` (`ReadOnly`) + teste da matriz de permissão                   | C      | ⬜     |
 | 6.6 | Config `context_load`, env `AICHAT_CONTEXT_LOAD`, flag `--no-context`              | A      | ⬜     |
