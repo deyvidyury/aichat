@@ -1253,4 +1253,39 @@ mod tests {
         assert!(system.contains("agents rules"));
         assert_eq!(data.messages[1].content.to_text(), "hello");
     }
+
+    #[test]
+    fn prepare_completion_data_skips_context_when_context_load_is_off() {
+        use crate::client::Model;
+        use crate::config::{Config, Role};
+        use parking_lot::RwLock;
+        use std::sync::Arc;
+
+        let tree = TempTree::new();
+        let (root, home, cfg) = project_context(&tree);
+        tree.file("proj/AGENTS.md", b"agents rules");
+        let loaded = load_context(
+            &root,
+            &home,
+            &root,
+            &cfg.join("AGENTS.md"),
+            &cfg.join("instructions.md"),
+            &[],
+        );
+        let config = Config {
+            context: loaded,
+            context_load: false,
+            ..Default::default()
+        };
+        let global = Arc::new(RwLock::new(config));
+        let role = Role::new("r", "BASE PROMPT");
+        let input = crate::config::Input::from_str(&global, "hello", Some(role));
+
+        let data = input
+            .prepare_completion_data(&Model::default(), false)
+            .unwrap();
+        let system = data.messages[0].content.to_text();
+        assert_eq!(system, "BASE PROMPT");
+        assert_eq!(data.messages[1].content.to_text(), "hello");
+    }
 }

@@ -238,10 +238,13 @@ impl Input {
         let mut messages = self.build_messages()?;
         let files: Vec<std::path::PathBuf> =
             self.raw.1.iter().map(std::path::PathBuf::from).collect();
-        if files.is_empty() {
-            self.config.read().context.apply(&mut messages);
-        } else {
-            crate::context::load_current(&files).apply(&mut messages);
+        let context_load = self.config.read().context_load;
+        if context_load {
+            if files.is_empty() {
+                self.config.read().context.apply(&mut messages);
+            } else {
+                crate::context::load_current(&files).apply(&mut messages);
+            }
         }
         patch_messages(&mut messages, model);
         model.guard_max_input_tokens(&messages)?;

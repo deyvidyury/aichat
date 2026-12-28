@@ -60,6 +60,9 @@ pub struct Cli {
     /// Override the tool approval mode (ask, auto, yolo)
     #[clap(long)]
     pub approval_mode: Option<String>,
+    /// Disable loading AGENTS.md, instructions and skills into the context
+    #[clap(long)]
+    pub no_context: bool,
     /// Display information
     #[clap(long)]
     pub info: bool,

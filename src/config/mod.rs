@@ -183,6 +183,7 @@ pub struct Config {
     pub approval_mode: ApprovalMode,
     pub max_tool_steps: usize,
     pub max_tool_output: usize,
+    pub context_load: bool,
 }
 
 impl Default for Config {
@@ -253,6 +254,7 @@ impl Default for Config {
             approval_mode: ApprovalMode::Auto,
             max_tool_steps: 16,
             max_tool_output: 16000,
+            context_load: true,
         }
     }
 }
@@ -294,7 +296,6 @@ impl Config {
             config.setup_model()?;
             config.setup_document_loaders();
             config.setup_user_agent();
-            config.reload_context(&[]);
             Ok(())
         };
         let ret = setup(&mut config);
@@ -321,7 +322,11 @@ impl Config {
 
     pub fn reload_context(&mut self, files: &[PathBuf]) {
         self.context_files = files.to_vec();
-        self.context = crate::context::load_current(files);
+        self.context = if self.context_load {
+            crate::context::load_current(files)
+        } else {
+            Default::default()
+        };
     }
 
     pub fn config_file() -> PathBuf {
@@ -1750,9 +1755,10 @@ impl Config {
 
             // Built-ins are exposed whenever function calling is on. Internal
             // roles must keep plain-text output, so they only get them in an
-            // agent. `skill` only appears when the loaded context has skills.
+            // agent. `skill` only appears when the loaded context has skills
+            // and context loading is enabled.
             if self.agent.is_some() || !is_internal_role(role.name()) {
-                let has_skills = !self.context.skills.is_empty();
+                let has_skills = self.context_load && !self.context.skills.is_empty();
                 functions.extend(
                     crate::tool::declarations()
                         .iter()
@@ -2444,6 +2450,9 @@ impl Config {
         if let Some(Some(v)) = read_env_value::<usize>(&get_env_name("max_tool_output")) {
             self.max_tool_output = v;
         }
+        if let Some(Some(v)) = read_env_bool(&get_env_name("context_load")) {
+            self.context_load = v;
+        }
     }
 
     fn load_functions(&mut self) -> Result<()> {
@@ -2862,7 +2871,7 @@ mod tests {
         let names = declared_names(&role);
         assert!(!names.contains(&"skill".to_string()), "got: {names:?}");
 
-        let config = Config {
+        let skill_config = |context_load| Config {
             context: crate::context::LoadedContext {
                 skills: vec![crate::context::SkillMeta {
                     name: "demo".to_string(),
@@ -2872,15 +2881,39 @@ mod tests {
                 }],
                 ..Default::default()
             },
+            context_load,
             ..Default::default()
         };
-        let names: Vec<String> = config
+        let names: Vec<String> = skill_config(true)
             .select_functions(&role)
             .unwrap()
             .into_iter()
             .map(|v| v.name)
             .collect();
         assert!(names.contains(&"skill".to_string()), "got: {names:?}");
+
+        let names: Vec<String> = skill_config(false)
+            .select_functions(&role)
+            .unwrap()
+            .into_iter()
+            .map(|v| v.name)
+            .collect();
+        assert!(!names.contains(&"skill".to_string()), "got: {names:?}");
+    }
+
+    #[test]
+    fn context_load_defaults_to_true() {
+        assert!(Config::default().context_load);
+    }
+
+    #[test]
+    fn reload_context_skips_reading_when_disabled() {
+        let mut config = Config {
+            context_load: false,
+            ..Default::default()
+        };
+        config.reload_context(&[]);
+        assert!(config.context.is_empty());
     }
 
     #[test]

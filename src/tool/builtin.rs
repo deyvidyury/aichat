@@ -183,10 +183,13 @@ pub(crate) async fn dispatch(
 }
 
 fn skill(args: &Value, config: &GlobalConfig) -> Value {
+    let config = config.read();
+    if !config.context_load {
+        return json!({ "error": "context load is disabled" });
+    }
     let Some(name) = args.get("name").and_then(Value::as_str) else {
         return json!({ "error": "skill: expected a string 'name'" });
     };
-    let config = config.read();
     let Some(meta) = config.context.find_skill(name) else {
         let available: Vec<&str> = config
             .context
@@ -1582,6 +1585,26 @@ mod tests {
                 "got: {error}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn skill_reports_disabled_context_load() {
+        let tree = TestDir::new();
+        let skill_dir = tree.0.join("demo");
+        fs::create_dir_all(&skill_dir).unwrap();
+        let config = Arc::new(RwLock::new(Config {
+            context: LoadedContext {
+                skills: vec![demo_skill(&skill_dir)],
+                ..Default::default()
+            },
+            context_load: false,
+            ..Default::default()
+        }));
+        let result = dispatch("skill", &json!({ "name": "demo" }), &config)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result, json!({ "error": "context load is disabled" }));
     }
 
     #[tokio::test]
