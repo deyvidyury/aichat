@@ -176,6 +176,10 @@ pub struct Config {
     pub agent: Option<Agent>,
     #[serde(skip)]
     pub approval_allowlist: HashSet<String>,
+    #[serde(skip)]
+    pub context: crate::context::LoadedContext,
+    #[serde(skip)]
+    pub context_files: Vec<PathBuf>,
     pub approval_mode: ApprovalMode,
     pub max_tool_steps: usize,
     pub max_tool_output: usize,
@@ -244,6 +248,8 @@ impl Default for Config {
             rag: None,
             agent: None,
             approval_allowlist: HashSet::new(),
+            context: Default::default(),
+            context_files: Vec::new(),
             approval_mode: ApprovalMode::Auto,
             max_tool_steps: 16,
             max_tool_output: 16000,
@@ -288,6 +294,7 @@ impl Config {
             config.setup_model()?;
             config.setup_document_loaders();
             config.setup_user_agent();
+            config.reload_context(&[]);
             Ok(())
         };
         let ret = setup(&mut config);
@@ -310,6 +317,11 @@ impl Config {
 
     pub fn local_path(name: &str) -> PathBuf {
         Self::config_dir().join(name)
+    }
+
+    pub fn reload_context(&mut self, files: &[PathBuf]) {
+        self.context_files = files.to_vec();
+        self.context = crate::context::load_current(files);
     }
 
     pub fn config_file() -> PathBuf {
@@ -1146,6 +1158,8 @@ impl Config {
         }
         self.session = session;
         self.init_agent_session_variables(new_session)?;
+        let files = self.context_files.clone();
+        self.reload_context(&files);
         Ok(())
     }
 

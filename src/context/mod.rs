@@ -8,6 +8,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+use crate::client::{Message, MessageContent, MessageContentPart, MessageRole};
+use crate::config::Config;
 use crate::tui::sanitize::sanitize;
 use crate::tui::sink::errln;
 use frontmatter::parse_frontmatter;
@@ -34,7 +36,9 @@ pub(crate) enum ContextScope {
 pub(crate) struct ContextSource {
     pub path: PathBuf,
     pub kind: ContextKind,
+    #[allow(dead_code)]
     pub scope: ContextScope,
+    #[allow(dead_code)]
     pub bytes: usize,
     pub content: String,
     pub truncated: bool,
@@ -45,14 +49,17 @@ pub(crate) struct SkillMeta {
     pub name: String,
     pub description: String,
     pub scope: ContextScope,
+    #[allow(dead_code)]
     pub dir: PathBuf,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct LoadedContext {
     pub sources: Vec<ContextSource>,
     pub skills: Vec<SkillMeta>,
+    #[allow(dead_code)]
     pub total_chars: usize,
+    #[allow(dead_code)]
     pub truncated: bool,
 }
 
@@ -313,6 +320,9 @@ fn instruction_targets(cwd: &Path, root: &Path, files: &[PathBuf]) -> Vec<String
         targets.push(format!("{cwd_rel}/"));
     }
     for file in files {
+        if file.to_string_lossy().contains("://") {
+            continue;
+        }
         let abs = if file.is_absolute() {
             file.clone()
         } else {
@@ -466,6 +476,145 @@ fn truncate_chars(text: &str, max: usize) -> String {
     let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
     out.push('…');
     out
+}
+
+pub(crate) fn load_context(
+    cwd: &Path,
+    home: &Path,
+    project_root: &Path,
+    global_agents_md: &Path,
+    global_instructions: &Path,
+    files: &[PathBuf],
+) -> LoadedContext {
+    let agents = load_agents_md(cwd, home, global_agents_md);
+    let instructions = load_instructions(cwd, project_root, global_instructions, files);
+    let skills = load_skills(home, project_root);
+    let pre_truncated = agents.truncated || instructions.truncated;
+    let mut sources = agents.sources;
+    sources.extend(instructions.sources);
+    let mut total_chars = sources.iter().map(|s| s.content.chars().count()).sum();
+    let mut truncated = false;
+    cap_total(&mut sources, &mut total_chars, &mut truncated);
+    LoadedContext {
+        sources,
+        skills: skills.skills,
+        total_chars,
+        truncated: truncated || pre_truncated,
+    }
+}
+
+pub(crate) fn load_current(files: &[PathBuf]) -> LoadedContext {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let home = dirs::home_dir().unwrap_or_else(|| cwd.clone());
+    let project_root = project_root(&cwd);
+    load_context(
+        &cwd,
+        &home,
+        &project_root,
+        &Config::local_path("AGENTS.md"),
+        &Config::local_path("instructions.md"),
+        files,
+    )
+}
+
+const BLOCK_PREFACE: &str = "# Session context\n\nAutomatically loaded local context from AGENTS.md, instructions and skills. Follow it alongside the role prompt.\n";
+const TRUNCATION_NOTICE: &str = "\n[... context truncated at 24000 chars]\n";
+
+impl LoadedContext {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.sources.is_empty() && self.skills.is_empty()
+    }
+
+    pub(crate) fn render_block(&self) -> String {
+        if self.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from(BLOCK_PREFACE);
+        for source in &self.sources {
+            let label = match source.kind {
+                ContextKind::AgentsMd => "AGENTS.md",
+                ContextKind::Instructions => "Instructions",
+                ContextKind::SkillMd => "SKILL.md",
+            };
+            out.push_str("\n## ");
+            out.push_str(label);
+            out.push_str(": ");
+            out.push_str(&source.path.display().to_string());
+            out.push_str("\n\n");
+            out.push_str(&source.content);
+            if !source.content.ends_with('\n') {
+                out.push('\n');
+            }
+            if source.truncated {
+                out.push_str("[truncated]\n");
+            }
+        }
+        if !self.skills.is_empty() {
+            out.push_str("\n## Skills available\n\n");
+            for skill in &self.skills {
+                let scope = match skill.scope {
+                    ContextScope::Project => "project",
+                    _ => "global",
+                };
+                out.push_str("- ");
+                out.push_str(&skill.name);
+                out.push_str(" [");
+                out.push_str(scope);
+                out.push_str("]: ");
+                out.push_str(&skill.description);
+                out.push('\n');
+            }
+            out.push_str(
+                "\nUse the `skill` tool with {\"name\": \"<skill>\"} to load a skill's full instructions.\n",
+            );
+        }
+        cap_block(&mut out);
+        out
+    }
+
+    pub(crate) fn apply(&self, messages: &mut Vec<Message>) {
+        apply_block(messages, &self.render_block());
+    }
+}
+
+fn cap_block(out: &mut String) {
+    if out.chars().count() <= MAX_BLOCK_CHARS {
+        return;
+    }
+    let keep = MAX_BLOCK_CHARS - TRUNCATION_NOTICE.chars().count();
+    let mut cut: String = out.chars().take(keep).collect();
+    cut.push_str(TRUNCATION_NOTICE);
+    *out = cut;
+}
+
+fn apply_block(messages: &mut Vec<Message>, block: &str) {
+    if block.is_empty() {
+        return;
+    }
+    if let Some(first) = messages.first_mut() {
+        if first.role.is_system() {
+            match &mut first.content {
+                MessageContent::Text(text) => {
+                    if !text.is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str(block);
+                    return;
+                }
+                MessageContent::Array(parts) => {
+                    parts.push(MessageContentPart::Text {
+                        text: block.to_string(),
+                    });
+                    return;
+                }
+                MessageContent::ToolCalls(_) => {}
+            }
+        }
+    }
+    messages.insert(
+        0,
+        Message::new(MessageRole::System, MessageContent::Text(block.to_string())),
+    );
 }
 
 fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
@@ -928,5 +1077,135 @@ mod tests {
 
         assert!(ctx.skills.is_empty());
         assert!(ctx.sources.is_empty());
+    }
+
+    fn project_context(tree: &TempTree) -> (PathBuf, PathBuf, PathBuf) {
+        tree.dir("proj/.git");
+        let home = tree.dir("home");
+        let root = tree.dir("proj");
+        (root, home, tree.root.join("config"))
+    }
+
+    #[test]
+    fn block_lists_sources_and_skills_and_applies_after_role_prompt() {
+        let tree = TempTree::new();
+        let (root, home, cfg) = project_context(&tree);
+        tree.file("proj/AGENTS.md", b"agents rules");
+        tree.file("proj/.github/copilot-instructions.md", b"copilot rules");
+        tree.file(
+            "home/.agents/skills/demo/SKILL.md",
+            skill_md("demo", "does demo things", "body").as_bytes(),
+        );
+        let loaded = load_context(
+            &root,
+            &home,
+            &root,
+            &cfg.join("AGENTS.md"),
+            &cfg.join("instructions.md"),
+            &[],
+        );
+        let block = loaded.render_block();
+        assert!(block.contains("# Session context"));
+        assert!(block.contains("agents rules"));
+        assert!(block.contains("copilot rules"));
+        assert!(block.contains("## AGENTS.md: "));
+        assert!(block.contains("## Instructions: "));
+        assert!(block.contains("- demo [global]: does demo things"));
+        assert!(block.contains("`skill` tool"));
+
+        let mut messages = vec![Message::new(
+            MessageRole::System,
+            MessageContent::Text("ROLE PROMPT".into()),
+        )];
+        loaded.apply(&mut messages);
+        assert_eq!(messages.len(), 1);
+        let text = messages[0].content.to_text();
+        assert!(text.starts_with("ROLE PROMPT\n\n# Session context"));
+        assert!(text.contains("agents rules"));
+
+        let mut empty = Vec::new();
+        loaded.apply(&mut empty);
+        assert_eq!(empty.len(), 1);
+        assert_eq!(empty[0].role, MessageRole::System);
+        assert!(empty[0].content.to_text().contains("agents rules"));
+    }
+
+    #[test]
+    fn block_caps_at_24000_chars_with_notice() {
+        let tree = TempTree::new();
+        let (root, home, cfg) = project_context(&tree);
+        let big = "x".repeat(8000);
+        tree.file("AGENTS.md", big.as_bytes());
+        tree.file("config/AGENTS.md", big.as_bytes());
+        tree.file("proj/AGENTS.md", big.as_bytes());
+        let loaded = load_context(
+            &root,
+            &home,
+            &root,
+            &cfg.join("AGENTS.md"),
+            &cfg.join("instructions.md"),
+            &[],
+        );
+        let block = loaded.render_block();
+        assert_eq!(block.chars().count(), MAX_BLOCK_CHARS);
+        assert!(block.ends_with("context truncated at 24000 chars]\n"));
+    }
+
+    #[test]
+    fn file_truncation_notice_is_inside_block() {
+        let tree = TempTree::new();
+        let (root, home, cfg) = project_context(&tree);
+        let big = "y".repeat(20 * 1024);
+        tree.file("proj/AGENTS.md", big.as_bytes());
+        let loaded = load_context(
+            &root,
+            &home,
+            &root,
+            &cfg.join("AGENTS.md"),
+            &cfg.join("instructions.md"),
+            &[],
+        );
+        let block = loaded.render_block();
+        assert!(block.contains("[truncated]"));
+    }
+
+    #[test]
+    fn prepare_completion_data_includes_context_but_build_messages_does_not() {
+        use crate::client::Model;
+        use crate::config::{Config, Role};
+        use parking_lot::RwLock;
+        use std::sync::Arc;
+
+        let tree = TempTree::new();
+        let (root, home, cfg) = project_context(&tree);
+        tree.file("proj/AGENTS.md", b"agents rules");
+        let loaded = load_context(
+            &root,
+            &home,
+            &root,
+            &cfg.join("AGENTS.md"),
+            &cfg.join("instructions.md"),
+            &[],
+        );
+        let config = Config {
+            context: loaded,
+            ..Default::default()
+        };
+        let global = Arc::new(RwLock::new(config));
+        let role = Role::new("r", "BASE PROMPT");
+        let input = crate::config::Input::from_str(&global, "hello", Some(role));
+
+        let plain = input.build_messages().unwrap();
+        let plain_text: String = plain.iter().map(|m| m.content.to_text()).collect();
+        assert!(!plain_text.contains("# Session context"));
+        assert!(!plain_text.contains("agents rules"));
+
+        let data = input
+            .prepare_completion_data(&Model::default(), false)
+            .unwrap();
+        let system = data.messages[0].content.to_text();
+        assert!(system.starts_with("BASE PROMPT\n\n# Session context"));
+        assert!(system.contains("agents rules"));
+        assert_eq!(data.messages[1].content.to_text(), "hello");
     }
 }

@@ -2,7 +2,6 @@ mod agent;
 mod cli;
 mod client;
 mod config;
-#[cfg_attr(not(test), expect(dead_code))]
 mod context;
 mod function;
 mod rag;
@@ -70,6 +69,11 @@ async fn main() -> Result<()> {
 async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()> {
     let abort_signal = create_abort_signal();
     tool::exec::install_sigint_handler(abort_signal.clone());
+    if !cli.file.is_empty() {
+        let files: Vec<std::path::PathBuf> =
+            cli.file.iter().map(std::path::PathBuf::from).collect();
+        config.write().reload_context(&files);
+    }
 
     if cli.sync_models {
         let url = config.read().sync_models_url();

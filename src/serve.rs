@@ -280,6 +280,8 @@ impl Server {
         let mut messages =
             parse_messages(messages).map_err(|err| anyhow!("Invalid request body, {err}"))?;
 
+        self.config.context.apply(&mut messages);
+
         let functions = parse_tools(tools).map_err(|err| anyhow!("Invalid request body, {err}"))?;
 
         let config = self.config.clone();
