@@ -1,61 +1,72 @@
-# Memory — M6 fechado (spec 0002, contexto de sessão)
+# Memory — Spec 0003 (sessões e memória) e visualização com glow
 
-Last updated: 2026-12-27 (M6 fechado: 6.1–6.9 ✅, Fluxo C rodado)
+Last updated: 2027-01-01
 
 ## What was built
 
-- M6 completo: `src/context/` (AGENTS.md, instructions, skills), bloco aplicado ao system
-  prompt por requisição, tool `skill` (`ReadOnly`), `context_load` (env/flag
-  `--no-context`), linha no cabeçalho de boas vindas, comando `.context`, docs.
-- Gates 6.5–6.9: fmt, clippy `-D warnings`, 325 unit + 1 integração; `security-review`
-  quick em 6.5; verificação no S12Plus em 6.8.
-- **Fluxo C do M6** (`8ba2bad`):
-  - C1 gate completo: fmt OK, clippy `-D warnings` limpo, `cargo test --all` 325+1 verde.
-  - C2 `review` contra spec 0002/arquitetura: sem achados (AC-1..14 cobertos; `--dry-run`
-    sem bloco é intencional, não chama modelo).
-  - C3 `security-review` (tradução de 5 categorias): sem achados — `skill` só lê nome no
-    mapa descoberto (nunca path do modelo), `decide()` aplicado, erros sanitizados, sem
-    segredo/RCE.
-  - C5 heading M6 flipado para ✅ em `context/progress-tracker.md`, "Última atualização"
-    atualizada, S21 adicionada na fila de sessões; `AGENTS.md` § Estado → M1–M6 fechados.
-  - C6 sem divergência em `build-plan.md`.
+- M1–M6 fechados (M6 = contexto de sessão, spec 0002). Binário M6 instalado no tablet.
+- Spec 0003 escrita e aceita pelo humano:
+  `docs/specs/0003-session-persistence-and-memory/` (index, rationale, 0001 autosave/resume,
+  0002 memória de longo prazo). Status `Proposed`, **não commitada**, fora do tracker.
+- Nenhum código mudou nesta sessão.
 
-## Decisions made (valem pós-M6)
+## Decisions made
 
-- `dispatch(name, args, config)`; `skill` sempre no registro, exposto por `select_functions`
-  só com `context_load && !skills.is_empty()`.
-- `--no-context` aplicado no topo de `main::run` antes do reload inicial (reload saiu de
-  `Config::init`).
-- QA no tablet: fixtures temporárias em `~/m6-qa` + `~/.config/aichat/{AGENTS.md,
-  instructions.md}` + `~/.agents/skills/...`, sempre removidas ao final. `adb` está em
-  `C:\Users\iuri_\AppData\Local\Android\Sdk\platform-tools\adb.exe` (fora do PATH).
-- Tablet sem `.git`: enviar fonte via `git archive --format=tar.gz HEAD` + `adb push` + `tar xzf`.
+- Spec 0003 tem prioridade sobre os follow-ups da spec 0002, porque resolve "o chat não lembra
+  das conversas". Propor como M7 ao humano antes de codar.
+- Visualização de respostas: `glow -t` (TUI), nunca `glow -p` (não refaz o wrap no resize).
+  Usar `-w 120` (senão não volta a alargar) e temporário com sufixo `.md` (senão vira código,
+  sem wrap).
+- Humano escolheu: wrapper de shell agora; comando `.view` no REPL planejado, sem codar.
 
 ## Problems solved
 
-- Build nativo no tablet: 18m18s; `Cargo.lock` normalizado CRLF→LF idêntico.
-- Scripts adb: usar `/data/local/tmp/*.sh` com `PREFIX/HOME/PATH` exportados no topo
-  (`su -c` não herda PATH do Termux).
+- No tablet, `su -c '...' 10129` roda como usuário do Termux, mas sem o grupo `inet`: sem rede
+  (`curl` dá `000`) e o `su` não tem `-G`. Para chamar a API via `adb`, disparar script em
+  `$PREFIX/tmp` pelo `com.termux/.app.RunCommandService` (`am start-foreground-service`,
+  como root) e ler o log gravado pelo script.
+- `run-as com.termux` não funciona (pacote não debuggable).
 
 ## Current state
 
-- M1–M6 fechados. Árvore limpa, último commit `8ba2bad M6: close milestone`.
-- Binário M6 instalado no tablet (`$PREFIX/bin/aichat`), fixtures removidas.
-- Sem marco aberto para M7; próximos passos são as pendências em Open questions.
+- Wrapper testado no S12Plus (tmux 3.8): refaz o wrap em 60/110/40 e 60/100 colunas, `q` sai
+  com 0, temporário removido. Falta o teste manual de pinça/rotação no app Termux.
+- O `~/.bashrc` do tablet não foi alterado; o humano cola a função:
+
+  ```bash
+  aiv() {
+    local f
+    f=$(mktemp --suffix=.md) || return
+    aichat "$@" > "$f" && glow -t -w 120 "$f"
+    rm -f "$f"
+  }
+  ```
+
+- Limites do wrapper: sem streaming, só one-shot, e tools que pedem aprovação são negadas
+  (stdout não é TTY).
+
+## Fila pendente (aguarda aprovação)
+
+1. Spec 0003, Build plan de 13 tarefas (tarefa 1 = helper `write_atomic`). Proposta de M7.
+2. `.claude/skills` em `discover_skills` (global e projeto, por último na precedência).
+3. `context_load` no `.set` do REPL e completions, chamando `reload_context` após gravar.
+4. Medir o bloco de contexto no tablet com o `AGENTS.md` real do repo.
+5. Segundo argumento opcional na tool `skill` (só se `fs_read` em `references/` for ruim).
+6. `AGENTS.md` de subpastas filhas: só spec.
+7. `.view` no REPL: última resposta em temporário `.md`, `glow -t -w 120` sem shell,
+   `tui::fullscreen::pause` na tela cheia, erro claro se faltar `glow`, Ctrl+C no glow não
+   derruba o REPL.
 
 ## Next session starts with
 
 1. `/remember restore`.
-2. Escolher pendência: rebuild no tablet de fixes pós-`cb77bda` (feito no M6 build); push/PR;
-   sync upstream (`git fetch upstream` + rebase); pendências da spec 0001/0002 (ver abaixo).
-   Nenhum marco novo definido — propor fila ao humano antes de codar.
+2. Perguntar o resultado do teste de pinça/rotação do `aiv`.
+3. Propor a fila (spec 0003 como M7) e esperar aprovação antes de codar.
 
 ## Open questions
 
-- Pendências: push/PR; sync upstream; `rust-review` incompleta (não usar); teste AC-12 com
-  `tokio::time::pause` (opcional); follow-ups spec 0001.
-- Spec 0002 follow-ups: `.claude/skills`, `AGENTS.md` filhas, medir bloco no tablet com
-  `AGENTS.md` real do repo, segundo argumento na tool `skill`.
-- `serve.rs` usa `self.config.context` (snapshot montado no `run`), não recarrega por request.
-- `context_load` não está no `.set` do REPL nem em `Config::update`/completions.
-- `--dry-run` usa `echo_messages` e não mostra o bloco de contexto (intencional, 6.4).
+- Abrir marco M7 no `context/progress-tracker.md` e commitar a spec 0003?
+- `.set context_load true` deve recarregar mesmo após `--no-context`? (proposta: sim)
+- Pendências antigas: push/PR; sync upstream; follow-ups spec 0001; teste AC-12 com
+  `tokio::time::pause` (opcional); `rust-review` incompleta (não usar).
+- `serve.rs` usa o contexto montado no `run`, sem recarregar por request.
