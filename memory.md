@@ -7,7 +7,7 @@ Last updated: 2027-01-01
 - M1–M6 fechados (M6 = contexto de sessão, spec 0002). Binário M6 instalado no tablet.
 - Spec 0003 escrita e aceita pelo humano:
   `docs/specs/0003-session-persistence-and-memory/` (index, rationale, 0001 autosave/resume,
-  0002 memória de longo prazo). Status `Proposed`, **não commitada**, fora do tracker.
+  0002 memória de longo prazo). Status `Proposed`, commitada em `ed61e90`, fora do tracker.
 - Nenhum código mudou nesta sessão.
 
 ## Decisions made
@@ -65,7 +65,7 @@ Last updated: 2027-01-01
 
 ## Open questions
 
-- Abrir marco M7 no `context/progress-tracker.md` e commitar a spec 0003?
+- Abrir marco M7 no `context/progress-tracker.md`?
 - `.set context_load true` deve recarregar mesmo após `--no-context`? (proposta: sim)
 - Pendências antigas: push/PR; sync upstream; follow-ups spec 0001; teste AC-12 com
   `tokio::time::pause` (opcional); `rust-review` incompleta (não usar).
